@@ -40,9 +40,11 @@ final class MacIntegration {
         rememberSource(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
     }
     private func rememberSource(_ application: NSRunningApplication?) {
-        guard let application, application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              application.activationPolicy == .regular else { return }
+        guard let application, Self.isExternalSource(application) else { return }
         lastExternalApplication = application
+    }
+    static func isExternalSource(_ application: NSRunningApplication) -> Bool {
+        application.processIdentifier != ProcessInfo.processInfo.processIdentifier && application.activationPolicy == .regular
     }
     static func openAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -60,8 +62,10 @@ final class MacIntegration {
         guard Self.accessibilityEnabled else {
             onCapture?(.failure(CaptureError(message: "Spokn needs permission to read your highlighted text. Click Enable Selection Access below, enable Spokn, then return to your text and press ⌘⇧S. You can also paste here with ⌘V."))); return
         }
+        // Launchers such as Keywink are accessory apps that can still be frontmost when
+        // they open spokn://read-selection; the selection lives in the last regular app.
         let frontmost = NSWorkspace.shared.frontmostApplication
-        let source = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? lastExternalApplication : frontmost
+        let source = frontmost.flatMap { Self.isExternalSource($0) ? $0 : nil } ?? lastExternalApplication
         guard let source, !source.isTerminated else { failSelection(); return }
         // Browser accessibility selections can flatten block boundaries ("end.Next")
         // even when Copy supplies faithful HTML. Keep AX as a fallback only.
@@ -69,9 +73,8 @@ final class MacIntegration {
         captureTask = Task { [weak self] in
             defer { self?.captureTask = nil }
             do {
-                // Choosing Read Selection from Spokn's menu activates Spokn.
-                // Restore the remembered editor only for that explicit action.
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+                // Spokn's menu or a launcher may be in front; bring the source back before Copy.
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
                     source.activate(options: [])
                     for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
                         try await Task.sleep(for: .milliseconds(25))
