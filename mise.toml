@@ -1,7 +1,7 @@
 min_version = "2026.9.5"
 
 [tools]
-swift = "6.3.3"
+swift = "6.4.0"
 
 [settings]
 swift.gpg_verify = true
@@ -27,12 +27,20 @@ description = "Package a drag-to-install disk image"
 run = "bash scripts/build-dmg.sh"
 
 [tasks.check]
-description = "Test and build the app"
-run = [{ task = "test" }, { task = "build" }]
+description = "Check scripts, test, and build the app"
+run = [{ task = "scripts" }, { task = "test" }, { task = "build" }]
 
 [tasks.install]
 description = "Install the current native app in Applications, preserving the previous version"
 run = "bash scripts/install-native.sh"
+
+[tasks.release]
+description = "Sign with Developer ID, notarize, and package a GitHub release with its Sparkle appcast"
+run = "bash scripts/release-native.sh"
+
+[tasks.scripts]
+description = "Check shell script syntax"
+run = "bash -n scripts/build-native.sh scripts/build-dmg.sh scripts/install-native.sh scripts/bump-version.sh scripts/release-native.sh"
 
 [tasks.test-pocket]
 description = "Download and verify native Pocket TTS voices and word timing in English and German"
