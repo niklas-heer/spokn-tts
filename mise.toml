@@ -57,3 +57,16 @@ run = "swift test --filter IntegrationTests.benchmarkGermanQuality"
 description = "Generate repeated English/German pronunciation samples and recognition diagnostics"
 env.SPOKN_REVIEW_VOICES = "1"
 run = "swift test --filter VoiceReviewTests.generatePronunciationCorpus && swift scripts/render-voice-review.swift"
+
+[tasks.site]
+description = "Build the Spokn website"
+run = "node website/build.mjs"
+
+[tasks.test-site]
+description = "Check audio playback, accessibility and counters"
+depends = ["site"]
+run = ["node --test website/unit.test.mjs", "node website/browser.test.cjs"]
+
+[tasks.deploy-site]
+description = "Publish the website with the COUNTER_SERVICE binding"
+run = "node website/deploy.mjs"

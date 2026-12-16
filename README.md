@@ -6,6 +6,8 @@
 
 A little space to listen. Select text anywhere, press **⌘⇧S**, and a quiet floating panel reads it aloud beside your work. The current sentence glows softly; the spoken word has a stronger highlight. Spokn stays visible until you dismiss it.
 
+[Try the reader in your browser](https://spokn.nheer.io/#demo). Listen to Alba, choose a word to jump to it and change the reading speed.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
@@ -104,6 +106,7 @@ Opt-in voice checks download the real models: `mise run test-pocket` verifies En
 - `native/Resources` — app icon (with editable SVG source) and third-party notices.
 - `scripts` — app bundle packaging, version bump, installation, and signed release.
 - `docs` — voice documentation and README images.
+- [`website`](website/README.md) contains the browser demo and its build, test and deployment instructions.
 
 The display and speech engine share one immutable UTF-16 text representation. Each utterance has a session identity, so stale callbacks from a stopped or replaced utterance cannot move the highlights. Sentence highlighting derives from the accepted word's sentence rather than a timer. Pocket voices use timestamps recognized from the generated audio and the actual playback position; unmatched words keep the sentence highlight rather than an estimated word timing.
 

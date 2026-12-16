@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spokn · Read selected text aloud on your Mac</title>
+  <meta name="description" content="Select a passage and listen as Spokn highlights each word. Try the reader here, then use local voices on your Mac.">
+  <link rel="canonical" href="https://spokn.nheer.io/">
+  <meta property="og:url" content="https://spokn.nheer.io/">
+  <meta property="og:title" content="Spokn · A little space to listen">
+  <meta property="og:description" content="Hear a passage, follow each word and change the speed. A text reader for Mac.">
+  <meta property="og:image" content="https://spokn.nheer.io/reader-light.png">
+  <meta property="og:image:alt" content="The floating Spokn reader with an active sentence and one word highlighted">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/reader.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="44" height="44">Spokn</a>
+    <nav aria-label="Main">
+      <a data-event="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a>
+      <a class="button" href="#install">Get Spokn</a>
+    </nav>
+  </header>
+  <main>
+    <section class="scene" id="demo" aria-labelledby="headline">
+      <h1 id="headline">A little space to <em>listen.</em></h1>
+      <p class="lead">Select text on your Mac and press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>S</kbd>.<br>Spokn reads it aloud and lights up each word.</p>
+      <div class="reader" role="group" aria-label="Try the Spokn reader">
+        <div class="titlebar">
+          <span>
+            <svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 11v4m5-9v14m5-18v22m5-16v10m5-7v4"/>
+            </svg>
+            Spokn
+          </span>
+          <span>Alba <b>·</b> English <b>·</b> Pocket TTS</span>
+        </div>
+        <div class="passage" id="passage">
+          <p><span>This is a quiet moment to listen.</span> <span>The words should sound clear and natural, with a short pause between sentences.</span></p>
+          <p><span>Select a paragraph and press Command Shift S.</span> <span>Press Command V to paste it, or Escape to dismiss.</span></p>
+        </div>
+        <audio id="audio" preload="auto" src="/alba.wav" controls aria-label="Alba reading the passage"></audio>
+        <div id="transport" hidden>
+          <div class="position" aria-hidden="true">
+            <span id="elapsed">0:00</span>
+            <svg viewBox="0 0 672 32" preserveAspectRatio="none" stroke-width="2.2" stroke-linecap="round">
+              <defs>
+                <path id="peaks" d="{{peaks}}"/>
+                <clipPath id="played"><rect width="0" height="32"/></clipPath>
+              </defs>
+              <use href="#peaks" stroke="currentColor" opacity=".36"/>
+              <use href="#peaks" stroke="var(--clay)" clip-path="url(#played)"/>
+            </svg>
+            <span>0:14</span>
+          </div>
+          <div class="controls">
+            <div class="buttons">
+              <button id="prev" aria-label="Previous sentence" title="Previous sentence">
+                <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4v14M18 4 5 11l13 7z"/></svg>
+              </button>
+              <button id="play" aria-label="Play passage">
+                <svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true">
+                  <path class="triangle" d="M6 4Q6 1 9 3L21 11Q22 12 21 13L9 21Q6 23 6 20Z"/>
+                  <path class="pause" d="M5 4h5v16H5zM14 4h5v16h-5z"/>
+                </svg>
+              </button>
+              <button id="next" aria-label="Next sentence" title="Next sentence">
+                <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M18 4v14M4 4l13 7-13 7z"/></svg>
+              </button>
+            </div>
+            <div class="rate">
+              <label for="speed">Reading speed <span id="multiplier">1×</span></label>
+              <input type="range" min="0.5" max="2" step="0.25" value="1" id="speed">
+            </div>
+          </div>
+          <p id="status" role="status">Press play or choose a word to start.</p>
+        </div>
+      </div>
+      <p class="caption">A 14-second recording from Spokn. <a href="/alba.wav">Open audio</a></p>
+    </section>
+    <section class="install" id="install" aria-labelledby="get">
+      <div>
+        <h2 id="get">Listen on your Mac.</h2>
+        <p>Open Spokn and select a paragraph in another app. Press <strong>Command Shift S</strong> and allow Accessibility access when prompted. Select the passage again and use the shortcut to start.</p>
+        <p>Tap the space bar to pause. Jump between sentences with the arrow keys, or click a word to pick up there.</p>
+        <a class="button" data-event="install" href="https://github.com/niklas-heer/spokn-tts/releases/latest">Download for macOS ↗</a>
+        <p class="fine">Apple silicon · macOS 14 or later</p>
+        <div class="command">
+          <code>brew install --cask niklas-heer/tap/spokn</code>
+          <button type="button" id="copy" hidden>Copy</button>
+        </div>
+        <span class="fine" id="clipboard" role="status"></span>
+      </div>
+      <figure>
+        <a href="/reader-light.png" aria-label="Open a full-size screenshot of Spokn">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="/reader-dark.png">
+            <img src="/reader-light.png" width="1440" height="960" loading="lazy" alt="The native Spokn reader highlighting the current word at 1.75 times speed">
+          </picture>
+        </a>
+        <figcaption>Spokn for macOS at 1.75×</figcaption>
+      </figure>
+    </section>
+    <section class="voices" aria-labelledby="voices">
+      <h2 id="voices">Your words stay on your Mac.</h2>
+      <p>Use a system voice or download a Pocket TTS voice once. Spokn can then read offline. It restores your clipboard after copying a selection and keeps no reading history.</p>
+      <p><a data-event="docs" href="https://github.com/niklas-heer/spokn-tts/blob/main/docs/embedded-voices.md">How local voices work ↗</a>
+      <a data-event="docs" href="https://github.com/niklas-heer/spokn-tts#automation">Automate with Keywink ↗</a></p>
+    </section>
+  </main>
+  <footer>
+    <div><strong>Spokn by Niklas Heer</strong><a data-event="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a><a href="https://nheer.io/?v=1">More projects ↗</a></div>
+    <p>Daily totals count page views, plays, jumps, speed changes, installation actions and visits to the docs or GitHub. Each counts once per page. No cookies, text, playback positions or speed values.</p>
+    <p>Spokn synthesized the sample with <a href="https://github.com/kyutai-labs/pocket-tts">Kyutai Pocket TTS</a> via <a href="https://huggingface.co/FluidInference/pocket-tts-coreml">Fluid Inference</a>. It joins two clips using the Alba voice, based on recordings by <a href="https://huggingface.co/kyutai/tts-voices#alba-mackenna">Alba MacKenna</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+  </footer>
+</body>
+</html>

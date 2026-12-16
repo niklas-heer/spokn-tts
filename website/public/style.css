@@ -1,0 +1,150 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff9ee,#182325);
+  --ink: light-dark(#202c26,#fff8eb);
+  --muted: light-dark(#515c54,#ced4cb);
+  --clay: light-dark(#a94026,#ffab82);
+  --edge: light-dark(#d5d4c6,#536263);
+  --card: light-dark(#fffdf8,#273333);
+  --sweep: light-dark(#f7e5d9,#654536);
+  --word: light-dark(#f0b495,#9d462d);
+  --sky: light-dark(#f9dbb8,#614341);
+  --shadow: light-dark(#42281a3d,#0b161a85);
+  font: 16px/1.53 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body,h1,h2,p,figure { margin: 0 }
+a { color: inherit; text-underline-offset: .2em }
+a:hover { color: var(--clay) }
+button,input { cursor: pointer; font: inherit; color: inherit }
+button { border: 0; background: none; padding: 0 }
+:focus-visible { outline: 3px solid var(--clay); outline-offset: 3px }
+header,.install,footer { width: min(1120px,90%); margin: auto }
+header,nav,.brand,.titlebar,.titlebar span,.buttons,.controls,.position,.rate label,.command,footer div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+header { padding: 22px 0 10px }
+nav { gap: clamp(14px,3vw,34px); font-weight: 580; font-size: .96rem }
+nav a,.brand,.button { text-decoration: none }
+.brand { font-size: 1.45rem; font-weight: 680; letter-spacing: -.05em; gap: .38em }
+.brand img { filter: drop-shadow(0 2px 3px #55382023) }
+.button { display: inline-block; padding: .7em 1.3em; background: var(--ink); color: var(--paper); border-radius: 6em; font-weight: 650 }
+.button:hover { background: var(--clay); color: var(--card) }
+.scene { overflow: clip; text-align: center; padding: clamp(34px,5.7vh,72px) 15px 32px; isolation: isolate; position: relative; scroll-margin-top: 85px }
+.scene::before,.scene::after { content: ""; z-index: -1; position: absolute; inset: auto 0 0; height: min(85%,620px) }
+.scene::before { background: linear-gradient(transparent,var(--sky) 50%,#15352f 97%) }
+.scene::after { background: url("/lake.svg") center bottom / 100% 100% no-repeat }
+@media (prefers-color-scheme:dark) { .scene::after { filter: brightness(.67) saturate(.8) } }
+h1,h2 { text-wrap: balance; font: 500 clamp(3rem,6.1vw,5.9rem)/1.06 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; letter-spacing: -.055em }
+em { color: var(--clay) }
+.lead { font-size: clamp(1.02rem,1.5vw,1.25rem); letter-spacing: -.02em; margin: 20px auto 36px; line-height: 1.62 }
+kbd { font: 550 .84em/1.38 -apple-system, BlinkMacSystemFont, sans-serif; display: inline-block; padding: 0 .28em; margin: 0 1px; border: 1px solid var(--edge); border-bottom-width: 3px; border-radius: 6px; background: var(--card); min-width: 1.65em }
+.reader { border: 1px solid light-dark(#fff,#485557); border-radius: 26px; padding: 24px clamp(19px,3.8vw,40px) 19px; text-align: left; width: min(690px,100%); margin: auto; background: var(--card); box-shadow: 0 31px 48px -16px var(--shadow),0 0 0 1px #271c1010,0 6px 12px #271c1015 }
+.titlebar { color: var(--muted); font-weight: 520; font-size: .88rem }
+.titlebar span { gap: .56em }
+.titlebar span:first-child { font-size: 1.05rem; font-weight: 650; color: var(--ink); letter-spacing: -.03em }
+.titlebar svg,.rate span { color: var(--clay) }
+.passage { font-size: clamp(1.15rem,1.9vw,1.43rem); line-height: 1.53; letter-spacing: -.027em; font-weight: 490; margin: 25px auto }
+.passage p + p { margin-top: .55em }
+.passage span { border-radius: .24em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.passage .reading { background: var(--sweep); box-shadow: 0 0 0 .1em var(--sweep) }
+.passage button { vertical-align: baseline; letter-spacing: inherit; line-height: 1.26; border-radius: .2em }
+.passage button[aria-current] { background: var(--word); box-shadow: 0 0 0 .08em var(--word) }
+.passage button:hover { text-decoration: underline; text-underline-offset: .15em }
+.passage button:focus-visible { outline-offset: 0 }
+audio { width: 100% }
+.position { gap: 14px; color: var(--muted); font: .81rem/1 ui-monospace, monospace }
+.position svg { width: 100%; height: 28px }
+.controls { margin-top: 17px; gap: 22px }
+.buttons { gap: 7px; margin-left: -10px }
+.buttons button { display: grid; width: 44px; height: 44px; place-content: center; border-radius: 50%; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round }
+.buttons button:disabled { opacity: .35; cursor: default }
+.buttons button:enabled:hover { background: var(--sweep) }
+#play { background: var(--clay); color: var(--card); stroke: none; fill: currentColor; width: 54px; height: 54px }
+#play:hover { filter: brightness(1.1) }
+#play:not(.playing) .pause,.playing .triangle { display: none }
+.rate { width: 39% }
+.rate label { color: var(--muted); font-weight: 600; font-size: .86rem }
+.rate span { font-size: 1rem; font-variant-numeric: tabular-nums }
+input { width: 100%; margin: 0; accent-color: var(--clay); display: block; height: 28px }
+#status,.fine,figcaption,footer { font-size: .875rem; color: var(--muted) }
+#status { margin-top: 12px }
+.caption { color: #fffaf0; margin-top: 27px; font-size: .86rem; text-shadow: 0 1px 5px #152b25 }
+.caption a:hover { color: #ffcdac }
+.install { display: grid; grid-template-columns: 1fr 1.12fr; align-items: center; gap: 6vw; padding: 92px 0 }
+h2 { font-size: clamp(2.4rem,3.4vw,3.25rem) }
+.install p,.voices p { margin: 18px 0; color: var(--muted) }
+.install .button { margin-top: 10px }
+.install .fine { margin: 9px 0 24px }
+figure { margin: 0; text-align: center }
+figure img { width: 100%; height: auto; border-radius: 3% / 5%; box-shadow: 0 28px 42px -18px var(--shadow); margin-bottom: 20px }
+.command { padding: 0 15px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); gap: 12px; max-width: 470px }
+.command button { font-size: .88rem; color: var(--clay); font-weight: 640; min-height: 48px }
+code { padding: 12px 0; font-size: .83rem; overflow-wrap: anywhere }
+#clipboard { display: block; min-height: 22px }
+.voices { text-align: center; padding: 0 16px 70px }
+.voices p { max-width: 565px; margin: 22px auto 0; text-wrap: pretty }
+.voices a { display: inline-block; margin: 5px 13px; font-weight: 590; color: var(--clay) }
+footer { border-top: 1px solid var(--edge); padding: 28px 0 40px }
+footer div { flex-wrap: wrap; gap: 12px 22px; color: var(--ink); font-size: 1rem }
+footer strong { margin-right: auto }
+footer p { margin-top: 16px; max-width: 92ch }
+@media(max-width:1020px) {
+  .scene::after { background-size: 100% 37.5vw }
+  .install { gap: 5vw; padding: 60px 0; grid-template-columns: 1fr 1fr }
+}
+@media(max-width:940px) {
+  .scene::after { display: none }
+  .reader { position: relative }
+  .reader::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: clamp(-129px,-16vw,-70px) calc(50% - 50vw) -98px;
+    background: url("/lake.svg") center top / 100% 37.5vw no-repeat,
+                linear-gradient(transparent calc(37.5vw - 2px),#15352f calc(37.5vw - 1px));
+  }
+  .scene .lead { margin-bottom: clamp(78px,17vw,138px) }
+}
+@media(max-width:790px) {
+  .install { display:block; max-width: 560px }
+  figure { margin-top: 28px }
+  .lead { margin: 16px auto 28px }
+  header { padding-top: 14px }
+}
+@media(max-width:540px) {
+  .brand { font-size: 1.22rem }
+  .brand img { width: 36px; height: 36px }
+  nav { font-size: .86rem }
+  .button { padding: .7em 1em }
+  .scene { padding-top: 23px; padding-bottom: 22px }
+  h1 { font-size: clamp(2.68rem,10vw,3.15rem); max-width: 8em }
+  .lead { text-wrap: balance; line-height: 1.5 }
+  .reader { border-radius: 20px; padding: 17px 18px 15px }
+  .titlebar { font-size: .78rem }
+  .titlebar span { gap: .35em }
+  .titlebar span:first-child { font-size: .92rem }
+  .passage { font-size: 1.12rem; margin: 16px auto }
+  .position { gap: 8px; font-size: .74rem }
+  .controls { gap: 10px; margin-top: 12px }
+  .buttons { gap: 0 }
+  #play { width: 48px; height: 48px }
+  .rate { width: 46%; min-width: 114px }
+  .rate label { flex-wrap: wrap }
+  .rate label { font-size: .73rem }
+  .rate span { font-size: .8rem }
+  #status { font-size: .8rem }
+  .caption { width: fit-content; margin: 18px auto 0; font-size: .805rem }
+}
+@media(max-width:363px) {
+  .reader { padding: 14px }
+  .controls { flex-wrap: wrap; justify-content: center }
+  .rate { width: 100% }
+  .buttons { margin: 0 }
+  .command { flex-wrap: wrap; gap: 0 }
+}
