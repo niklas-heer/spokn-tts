@@ -92,7 +92,8 @@ import Foundation
         .init("de", "12 Regeln, 42 Bilder, 450 Gäste, Raum 101, 1999 und 2026", "12 Regeln, zweiundvierzig Bilder, vierhundertfünfzig Gäste, Raum hunderteins, 1999 und zweitausendsechsundzwanzig"),
         .init("de", "jane@example.com und https://www.example.de/pfad", "jane ät example Punkt com und example Punkt DE"),
         .init("de", "0711 123456, 1½ Stunden, 16:9, §5", "null sieben eins eins, eins zwei drei vier fünf sechs, eineinhalb Stunden, 16 zu 9, Paragraf 5"),
-        .init("de", "Überschrift\nGrüße 👩🏽‍💻 & Küsse", "Überschrift. Grüße und Küsse")
+        .init("de", "Überschrift\nGrüße 👩🏽‍💻 & Küsse", "Überschrift. Grüße und Küsse"),
+        .init("de", "Der 1. FC Köln, im 2. OG", "Der erste FC Köln, im zweiten OG")
     ]
     static let others: [Example] = [
         .init("fr", "Le 27/12/2026 à 14h30, 2×, 1,75×, 512 Go, 5,50 €, ⌘⇧S", "Le 27 décembre 2026 à 14 heures 30, 2 fois, 1 virgule 75 fois, 512 gigaoctets, 5 euros 50, Commande Majuscule S"),
@@ -104,6 +105,19 @@ import Foundation
         // No vocabulary: clean up, but add no foreign words.
         .init("nl", "Dit is 50% van 1.2.3 🎉 ⌘S\n\nKop", "Dit is 50% van 1.2.3 S. Kop")
     ]
+    @Test func aCutInsideAnExpressionIsNoticed() {
+        func inside(_ text: String, _ language: String = "de") -> Bool {
+            let border = text.firstIndex(of: "|")!.utf16Offset(in: text)
+            return SpokenText.isInsideExpression(text.replacingOccurrences(of: "|", with: "") as NSString, at: border, language: language)
+        }
+        for text in ["am 27. |Dezember", "z.\u{202F}|B. Milch", "z. B. |Milch", "ca. |30 Euro", "10 |MB", "Johann S. |Bach", "J. |R. R. Tolkien", "Prof. |Dr. Meier", "500 v. |Chr."] {
+            #expect(inside(text), "\(text)")
+        }
+        for text in ["Das waren 27. |Dann ging er.", "Plan B. |Dann weiter.", "Brot usw. |Danach mehr.", "Ein- |und Ausgang", "Er kam. |Sie ging.", "Satz eins, |Satz zwei"] {
+            #expect(!inside(text), "\(text)")
+        }
+        #expect(inside("See No. |5", "en")); #expect(!inside("Vitamin C. |It helps", "en"))
+    }
     @Test func aSignedNumberWithZerosIsNoPhoneNumber() {
         #expect(SpokenText("The signed value is +00001234.", language: "en").text.contains("signed value"))
     }

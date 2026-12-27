@@ -207,6 +207,8 @@ final class NeuralReader {
         }
         if let playhead, library.ready(from: playhead.clip, time: playhead.time) > lookahead * Double(max(1, rate)) { return }
         library.trim(around: position)
+        // Somebody jumped to "Dezember" and back. "Am 27." needs the rest, so that part is spoken again.
+        while let next = library.nextStart(after: gap), document.isInsideExpression(next), let clip = library.clip(at: next) { library.remove(clip) }
         let range = SpeechPlan.range(in: document, from: gap, before: library.nextStart(after: gap), single: timing && !isTiming)
         guard range.length > 0 else { return }
         let spoken = SpokenText((document.text as NSString).substring(with: range), language: document.language)

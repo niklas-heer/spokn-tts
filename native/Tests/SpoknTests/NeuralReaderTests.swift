@@ -204,6 +204,19 @@ final class FakeOutput: SpeechOutput {
         #expect(finished)
         #expect(source.texts.dropFirst().filter { $0 == (document.text as NSString).substring(from: target) }.count == 1)
     }
+    /// Whoever jumps to "December" and then back must still hear the whole date.
+    @Test func aJumpIntoADateDoesNotCutItLater() async {
+        let source = FakeSource(), output = FakeOutput()
+        let reader = NeuralReader(source: source, output: output)
+        let document = document("Am 27. Dezember geht es endlich los. " + "Danach ist das ganze Haus für viele Wochen wieder still und leer.")
+        reader.start(document: document, offset: (document.text as NSString).range(of: "Dezember").location, voice: voice)
+        await eventually { source.texts.joined().contains("leer.") && reader.isSettled }
+        let count = source.texts.count
+        reader.start(document: document, offset: 0, voice: voice)
+        await eventually { source.texts.count > count && reader.isSettled }
+        #expect(source.texts.dropFirst(count).first?.hasPrefix("Am siebenundzwanzigsten Dezember geht") == true, "\(source.texts)")
+        reader.stop()
+    }
     @Test func pauseKeepsThePlaceAndStopSilencesLateResults() async throws {
         let source = FakeSource(), output = FakeOutput()
         let reader = NeuralReader(source: source, output: output)

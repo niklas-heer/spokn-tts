@@ -120,8 +120,9 @@ enum SpeechPlan {
         let text = document.text as NSString
         let window = NSRange(location: start + longest / 3, length: limit - start - longest / 3)
         let pause = text.rangeOfCharacter(from: CharacterSet(charactersIn: ",;:–—\n"), options: .backwards, range: window)
-        if pause.location != NSNotFound, let word = document.words.first(where: { $0.location >= NSMaxRange(pause) }), word.location <= limit { return word.location }
-        if let word = document.words.last(where: { $0.location > start && $0.location <= limit }) { return word.location }
+        if pause.location != NSNotFound, let word = document.words.first(where: { $0.location >= NSMaxRange(pause) }), word.location <= limit, !document.isInsideExpression(word.location) { return word.location }
+        let words = document.words.filter { $0.location > start && $0.location <= limit }
+        if let word = words.last(where: { !document.isInsideExpression($0.location) }) ?? words.last { return word.location }
         return text.rangeOfComposedCharacterSequence(at: limit).location > start ? text.rangeOfComposedCharacterSequence(at: limit).location : limit
     }
 }

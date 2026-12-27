@@ -25,11 +25,13 @@ struct ReadingDocument {
             return ranges
         }
         // Marks, clicks, restarts and chunks all use these, so they have to agree with the voice.
-        words = SpokenText.words(in: output, language: language, tokens: ranges(.word)); sentences = ranges(.sentence)
+        words = SpokenText.words(in: output, language: language, tokens: ranges(.word)); sentences = SpokenText.sentences(in: output, language: language, tokens: ranges(.sentence))
     }
     func sentence(containing word: NSRange) -> NSRange? {
         sentences.first { NSIntersectionRange($0, word).length > 0 }
     }
+    /// Text cut here would be read differently: "Am 27. | Dezember".
+    func isInsideExpression(_ offset: Int) -> Bool { SpokenText.isInsideExpression(text as NSString, at: offset, language: language) }
     func wordStart(near offset: Int) -> Int {
         words.last(where: { $0.location <= max(0, offset) })?.location ?? 0
     }
