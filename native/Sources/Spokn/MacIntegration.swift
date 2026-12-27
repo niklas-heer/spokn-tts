@@ -89,7 +89,7 @@ final class MacIntegration {
             }
             guard NSEvent.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier else { return nil }
-            let copied = try await Self.copySelection(from: .general, userCopies: Self.userCopies) {
+            let copied = try await Self.copySelection(from: .general, userCopies: Self.userCopies, expected: accessibilityContent?.string) {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier,
                       let eventSource = CGEventSource(stateID: .privateState),
                       let down = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
@@ -169,7 +169,7 @@ final class MacIntegration {
     /// Snapshot every clipboard representation before Copy and restore it only if
     /// the clipboard still contains the result we consumed. Never read stale text.
     /// Once Copy is sent it can't be taken back, so a cancelled capture still waits for it and cleans up.
-    static func copySelection(from board: NSPasteboard, userCopies: () -> Bool = { false }, sendCopy: () -> Void) async throws -> NSAttributedString? {
+    static func copySelection(from board: NSPasteboard, userCopies: () -> Bool = { false }, expected: String? = nil, sendCopy: () -> Void) async throws -> NSAttributedString? {
         try Task.checkCancellation()
         var saved: [NSPasteboardItem] = []
         var bytes = 0
@@ -198,11 +198,15 @@ final class MacIntegration {
         for _ in 0..<40 {
             await uninterruptedSleep(25)
             userCopied = userCopied || userCopies()
-            // Apps answer Copy within a few hundredths of a second, and nobody can press Escape and
-            // copy something else that fast. What arrives later after Escape may well be the user's.
-            if Task.isCancelled, ContinuousClock.now - sent > .milliseconds(300) { break }
             guard board.changeCount != before else { continue }
             let changed = board.changeCount
+            // Apps answer Copy within a few hundredths of a second, and nobody can press Escape and
+            // copy something else that fast. What arrives later is ours only if it is the selection.
+            // The wait goes on to the end either way: a late answer must not reach the next request.
+            if Task.isCancelled, ContinuousClock.now - sent > .milliseconds(300) {
+                if let expected, letters(expected) == letters(board.string(forType: .string) ?? "") { consumed = changed }
+                break
+            }
             // Copy may publish multiple formats in successive writes.
             await uninterruptedSleep(50)
             userCopied = userCopied || userCopies()
@@ -217,6 +221,8 @@ final class MacIntegration {
         try Task.checkCancellation()
         return nil
     }
+    /// Apps disagree about the white space of a selection, not about its words.
+    private static func letters(_ text: String) -> String { text.filter { !$0.isWhitespace } }
     /// A new task doesn't inherit the cancellation, so this sleeps through it.
     private static func uninterruptedSleep(_ milliseconds: Int) async {
         await Task { try? await Task.sleep(for: .milliseconds(milliseconds)) }.value

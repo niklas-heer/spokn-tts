@@ -61,7 +61,7 @@ final class FloatingPanelController: NSWindowController, NSWindowDelegate {
         }
         // Nobody wants their selection read aloud to a room when the lid opens again.
         sleepObserver = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reader.speech.pauseForSystem() }
+            MainActor.assumeIsolated { self?.onSupersede?(); self?.reader.speech.pauseForSystem() }
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

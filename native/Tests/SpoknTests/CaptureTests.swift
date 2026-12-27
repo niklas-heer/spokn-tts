@@ -121,6 +121,18 @@ import AppKit
         }
     }
 
+    @Test func aLateAnswerIsRecognizedByItsText() async throws {
+        try await withBoard { board in
+            var sent = false
+            let task = Task { try await MacIntegration.copySelection(from: board, expected: "A  Selection") { sent = true }?.string }
+            while !sent { await Task.yield() }
+            task.cancel()
+            try await Task.sleep(for: .milliseconds(500)); write("A\nSelection", to: board)
+            _ = await task.result
+            expectRestored(board)
+        }
+    }
+
     // MARK: Only the newest request arrives
     private final class Inbox { var texts: [String] = []; var failures = 0 }
     private func integration() -> (MacIntegration, Inbox) {
@@ -149,6 +161,23 @@ import AppKit
             await eventually { !inbox.texts.isEmpty }
             #expect(inbox.texts == ["Second"]); #expect(inbox.failures == 0)
             expectRestored(board)
+        }
+    }
+    @Test func aLateAnswerNeverReachesTheNextRequest() async throws {
+        try await withBoard { board in
+            let (integration, inbox) = integration()
+            var sent = 0
+            integration.request(from: "Slow") {
+                try await MacIntegration.copySelection(from: board) {
+                    sent += 1
+                    Task { try? await Task.sleep(for: .milliseconds(500)); write("Cancelled", to: board) }
+                }
+            }
+            await eventually { sent == 1 }
+            // This app ignores Copy.
+            integration.request(from: "Next") { try await MacIntegration.copySelection(from: board) { sent += 1 } }
+            await eventually { inbox.failures == 1 }
+            #expect(sent == 2); #expect(inbox.texts.isEmpty)
         }
     }
     @Test func aRequestCancelledAtTheLastMomentStaysSilent() async throws {
@@ -215,7 +244,10 @@ import AppKit
         try await panel(workspace) { controller in
             let speech = controller.reader.speech
             func sleep() { workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }
+            var superseded = 0
+            controller.onSupersede = { superseded += 1 }
             sleep(); #expect(speech.state == .idle)
+            #expect(superseded == 1, "A selection on its way must not start to speak when the lid is closed")
             speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
             speech.start(); #expect(speech.isStarting)
             sleep(); #expect(speech.state == .paused)
