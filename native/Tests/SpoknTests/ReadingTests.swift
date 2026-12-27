@@ -123,7 +123,7 @@ import AppKit
         #expect(controller.window?.isVisible == true)
         controller.dismissAfterPlayback = true
         #expect(FloatingPanelController(preferences: preferences).dismissAfterPlayback)
-        try await Task.sleep(for: .milliseconds(1500))
+        for _ in 0..<100 where controller.window?.isVisible == true { try await Task.sleep(for: .milliseconds(50)) }
         #expect(controller.window?.isVisible == false)
         controller.show()
         controller.reader.speech.start()
