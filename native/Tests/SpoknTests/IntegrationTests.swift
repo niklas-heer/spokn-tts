@@ -295,4 +295,33 @@ import AppKit
         #expect(speech.naturalVoiceOffer?.name == "Nora")
         #expect(speech.voiceOptions.filter { $0.kind == .natural }.allSatisfy { !$0.isReady })
     }
+    /// Whoever selects text never sees the welcome page, so the offer comes when an Apple voice is done.
+    @Test func theDownloadIsOfferedOnceAnAppleVoiceIsDone() throws {
+        _ = NSApplication.shared
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(); source.missing = Set(NaturalVoice.voices(for: "en").map(\.key))
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        let controller = FloatingPanelController(preferences: defaults, speech: speech), strip = try #require(controller.reader.strip)
+        controller.reader.load(CapturedText(content: NSAttributedString(string: "One sentence is enough for this little test."), source: "Test"))
+        #expect(speech.offerAfterReading == nil && strip.message == nil)
+        speech.skip(1)
+        #expect(speech.state == .finished && speech.offerAfterReading?.name == "Nora")
+        #expect(strip.message?.text == "Nora sounds more natural.")
+        #expect(strip.message?.actions.map(\.title).last == "Not Now")
+        if let folder = ProcessInfo.processInfo.environment["SPOKN_OFFER_PICTURE"] {
+            controller.reader.view.layoutSubtreeIfNeeded()
+            let view = controller.reader.view, bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder + "/offer.png"))
+        }
+        // An Apple voice somebody chose is no makeshift.
+        let apple = try #require(speech.matchingVoices.first)
+        defaults.set(apple.identifier, forKey: "native.voice.en")
+        #expect(speech.offerAfterReading == nil)
+        defaults.removeObject(forKey: "native.voice.en")
+        strip.message?.actions.last?.run()
+        #expect(speech.offerAfterReading == nil && strip.message == nil)
+    }
 }

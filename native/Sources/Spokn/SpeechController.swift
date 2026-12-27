@@ -133,6 +133,14 @@ import AppKit
         return (voice.identifier, voice.name, size(of: voice))
     }
 
+    /// An Apple voice has just read a text because nothing better is there. That's the moment to say so,
+    /// unless the reader chose the Apple voice or said no before.
+    var offerAfterReading: (identifier: String, name: String, size: String)? {
+        guard state == .finished, download == nil, preferredVoiceID == nil, !preferences.bool(forKey: "native.offer.declined") else { return nil }
+        return naturalVoiceOffer
+    }
+    func declineOffer() { preferences.set(true, forKey: "native.offer.declined"); onChange?() }
+
     private func size(of voice: NaturalVoice) -> String { "\(voice.downloadSize(timingInstalled: WordTimer.isInstalled)) MB" }
 
     // MARK: Downloads

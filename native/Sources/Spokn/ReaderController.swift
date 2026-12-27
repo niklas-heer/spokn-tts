@@ -323,6 +323,11 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
         } else if let download = speech.download, isWelcome || speech.state != .speaking {
             let percent = download.fraction.map { " · \(Int($0 * 100)) %" } ?? "…"
             strip.show(.init(text: "\(download.title)\(percent)", actions: [.init(title: "Cancel") { [weak self] in self?.speech.cancelDownload() }]))
+        } else if !isWelcome, let offer = speech.offerAfterReading {
+            strip.show(.init(text: "\(offer.name) sounds more natural.", detail: "\(offer.name) is a voice that runs on your Mac. An Apple voice read this text.", actions: [
+                .init(title: "Download \(offer.size)") { [weak self] in self?.getNaturalVoice() },
+                .init(title: "Not Now") { [weak self] in self?.onInteraction?(); self?.speech.declineOffer() }
+            ]))
         } else { strip.show(nil) }
     }
     private func updateLeadingSlot() {
