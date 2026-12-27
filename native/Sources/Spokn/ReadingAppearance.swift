@@ -4,7 +4,7 @@ import AppKit
 /// comfortable size and with enough contrast. Speech and highlights address the text by
 /// UTF-16 offset, so the characters are never touched, only their attributes.
 enum ReadingAppearance {
-    static func surface(dark: Bool) -> InkColor { InkColor(hex: dark ? 0x1F2024 : 0xF9F7F5) }
+    static func surface(dark: Bool) -> InkColor { InkColor(hex: dark ? 0x202224 : 0xFFFCF6) }
     static let bodySize: CGFloat = 21
     /// Code needs room for its lines more than it needs large letters.
     static let codeSize: CGFloat = 17
@@ -344,7 +344,7 @@ private struct Renderer {
                 var values: [NSAttributedString.Key: Any] = [.paragraphStyle: style, .font: font(attributes[.font] as? NSFont)]
                 let mark = tint((attributes[.backgroundColor] as? NSColor).flatMap { color($0) })
                 let color = (attributes[.foregroundColor] as? NSColor).flatMap { self.color($0) }
-                if attributes[.link] != nil, color == nil || color == ink { values[.foregroundColor] = Design.accent }
+                if attributes[.link] != nil, color == nil || color == ink { values[.foregroundColor] = Palette.link }
                 else { values[.foregroundColor] = ink(color, on: mark ?? backing) }
                 for key in [NSAttributedString.Key.link, .underlineStyle, .strikethroughStyle, .superscript, .obliqueness, .ligature, .writingDirection] { values[key] = attributes[key] }
                 for key in [NSAttributedString.Key.baselineOffset, .kern] {

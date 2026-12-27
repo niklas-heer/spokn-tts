@@ -1,60 +1,5 @@
 import AppKit
 
-/// Paint highlights behind glyphs, without changing the captured text's attributes.
-nonisolated final class ReadingLayoutManager: NSLayoutManager {
-    var sentence: NSRange? { didSet { invalidateHighlights(oldValue, sentence) } }
-    var word: NSRange? { didSet { invalidateHighlights(oldValue, word) } }
-    private func invalidateHighlights(_ old: NSRange?, _ new: NSRange?) {
-        for range in [old, new].compactMap({ $0 }) {
-            invalidateDisplay(forCharacterRange: range)
-        }
-    }
-    /// Use each line's baseline and font metrics, never its paragraph/line spacing.
-    /// Word and sentence fills share this geometry, including mixed font sizes.
-    func highlightRects(for range: NSRange) -> [NSRect] {
-        guard let storage = textStorage, let container = textContainers.first,
-              range.location >= 0, range.location <= storage.length,
-              range.length > 0, range.length <= storage.length - range.location else { return [] }
-        ensureLayout(for: container)
-        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-        var boxes: [NSRect] = []
-        enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, lineGlyphs, _ in
-            let intersection = NSIntersectionRange(glyphs, lineGlyphs)
-            let characters = self.characterRange(forGlyphRange: intersection, actualGlyphRange: nil)
-            let content = (storage.string as NSString).substring(with: characters) as NSString
-            let first = content.rangeOfCharacter(from: .whitespacesAndNewlines.inverted)
-            let last = content.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards)
-            guard first.location != NSNotFound, last.location != NSNotFound else { return }
-            let trimmed = NSRange(location: characters.location + first.location, length: NSMaxRange(last) - first.location)
-            let selected = self.glyphRange(forCharacterRange: trimmed, actualCharacterRange: nil)
-            let horizontal = self.boundingRect(forGlyphRange: selected, in: container)
-            let baseline = line.minY + self.location(forGlyphAt: lineGlyphs.location).y
-            var top: CGFloat = 0, bottom: CGFloat = 0
-            let lineCharacters = self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
-            storage.enumerateAttribute(.font, in: lineCharacters) { value, _, _ in
-                let font = value as? NSFont ?? .systemFont(ofSize: 21)
-                top = max(top, font.capHeight); bottom = max(bottom, -font.descender)
-            }
-            boxes.append(NSRect(x: horizontal.minX - 3, y: baseline - top - 3,
-                                width: horizontal.width + 6, height: top + bottom + 6))
-        }
-        return boxes
-    }
-    override func drawBackground(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
-        super.drawBackground(forGlyphRange: glyphs, at: origin)
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        for (range, color, radius) in [(sentence, Design.accent.withAlphaComponent(0.10), 5.0), (word, Design.accent.withAlphaComponent(0.32), 4.0)] {
-            guard let range, NSIntersectionRange(glyphRange(forCharacterRange: range, actualCharacterRange: nil), glyphs).length > 0 else { continue }
-            color.setFill()
-            for rect in highlightRects(for: range) {
-                NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: radius, yRadius: radius).fill()
-            }
-        }
-    }
-
-}
-
 final class ReadingTextView: NSTextView {
     var onReadHere: ((Int) -> Void)?
     private var clickedLink = false
@@ -68,8 +13,19 @@ final class ReadingTextView: NSTextView {
               layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(local) else { return nil }
         return layoutManager.characterIndexForGlyph(at: glyph)
     }
+    override func draw(_ dirtyRect: NSRect) {
+        let marks = layoutManager as? ReadingLayoutManager
+        marks?.drawTints(at: textContainerOrigin)
+        super.draw(dirtyRect)
+        marks?.drawOutlines(at: textContainerOrigin)
+    }
     override func mouseDown(with event: NSEvent) {
-        let position = character(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        let position = character(at: point)
+        // The empty edges of the page move the window.
+        if position == nil, event.clickCount == 1, point.x < textContainerOrigin.x - 4 || point.x > bounds.width - textContainerOrigin.x + 4 || point.y < textContainerOrigin.y {
+            window?.performDrag(with: event); return
+        }
         clickedLink = false
         // NSTextView tracks through mouse-up, preserving drag and double-click selection.
         super.mouseDown(with: event)
@@ -81,328 +37,347 @@ final class ReadingTextView: NSTextView {
     override func clicked(onLink link: Any, at charIndex: Int) {
         // A normal word click always seeks, including words styled as hyperlinks.
         clickedLink = true
-        if NSApp.currentEvent?.modifierFlags.contains(.command) == true { super.clicked(onLink: link, at: charIndex) }
+        guard NSApp.currentEvent?.modifierFlags.contains(.command) == true else { return }
+        // Copied text can carry any address. Only open what a browser or mail app handles.
+        let url = link as? URL ?? (link as? String).flatMap(URL.init(string:))
+        guard let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return }
+        NSWorkspace.shared.open(url)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
         menu.addItem(.separator())
         let item = NSMenuItem(title: "Read from Here", action: #selector(readHere), keyEquivalent: "")
-        item.target = self; menu.addItem(item); return menu
+        item.target = self; menu.addItem(item)
+        menu.addItem(withTitle: "Paste and Read", action: #selector(ReaderController.pasteText), keyEquivalent: "")
+        return menu
     }
     @objc private func readHere() { onReadHere?(selectedRange().location) }
 }
 
-final class ReaderController: NSViewController, NSMenuDelegate {
-    let speech = SpeechController()
+/// What the panel shows before there is anything to read.
+final class WelcomeView: NSView {
+    private let detail = Design.label("", size: 15, color: Palette.quiet)
+    let paste: NSButton, access: NSButton, natural: NSButton
+    init(target: AnyObject, paste: Selector, access: Selector, natural: Selector) {
+        self.paste = Design.bordered("Paste and Read   ⌘V", target: target, action: paste)
+        self.access = Design.bordered("Allow Selection Access…", target: target, action: access)
+        self.natural = Design.bordered("", target: target, action: natural)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let mark = NSImageView(image: Design.wave(height: 34)); mark.contentTintColor = Palette.accent; mark.setAccessibilityElement(false)
+        let title = Design.label("Read selected text", size: 26, weight: .semibold)
+        detail.maximumNumberOfLines = 4; detail.lineBreakMode = .byWordWrapping; detail.alignment = .center
+        detail.preferredMaxLayoutWidth = 400
+        let buttons = Design.stack([self.natural, self.paste, self.access], spacing: 8); buttons.alignment = .centerX
+        let stack = Design.stack([mark, title, detail, buttons], spacing: 12)
+        stack.alignment = .centerX; stack.setCustomSpacing(18, after: mark); stack.setCustomSpacing(22, after: detail)
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detail.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func show(_ message: String?) { detail.stringValue = message ?? "Select text in any app and press ⌘⇧S." }
+    var message: String { detail.stringValue }
+}
+
+final class ReaderController: NSViewController, NSPopoverDelegate {
+    let speech: SpeechController
     let highlightLayout = ReadingLayoutManager()
     let textView: ReadingTextView
     let scroll = NSScrollView()
+    private(set) var guide: ReadingGuide!
+    private(set) var strip: PlayerStrip!
+    private(set) var welcome: WelcomeView!
     var onFinish: (() -> Void)?
     var onInteraction: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onPaste: (() -> Void)?
-    private let sourceLabel = Design.label("READY WHEN YOU ARE", size: 10, weight: .semibold, color: .secondaryLabelColor)
-    private let statusLabel = Design.label("Select text anywhere · ⌘⇧S", size: 12, color: .secondaryLabelColor)
-    let voicePicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let voiceHeading = Design.label("VOICE", size: 9, weight: .semibold, color: .secondaryLabelColor)
-    private var voiceMenuLanguage: String?
-    private var voiceMenuIDs: [String] = []
-    private let speedLabel = Design.label("1×", size: 13, weight: .semibold, color: Design.accent)
-    let speed = NSSlider(value: 1, minValue: 0.5, maxValue: 2, target: nil, action: nil)
-    private let progress = NSProgressIndicator()
-    let selectionAccess = NSButton(title: "Enable Selection Access…", target: nil, action: nil)
-    private var preview: NSButton!
-    private var play: NSButton!
-    private var previous: NSButton!
-    private var next: NSButton!
+    private let preferences: UserDefaults
+    private var popover: NSPopover?
     private var previousState: SpeechController.State = .idle
     private var rateCommit: DispatchWorkItem?
     private var pendingRate: Float?
-    private var isWelcome = true
-    let headerChrome = HoverControlsView(dimmedAlpha: 0.22)
-    let footerChrome = HoverControlsView(dimmedAlpha: 0)
-    private var expandedTextBottom: NSLayoutConstraint?
-    private var compactTextBottom: NSLayoutConstraint?
+    private(set) var isWelcome = true
+    private var shownDark: Bool?
+    private var laidOutWidth: CGFloat = 0
+    private struct Place { var range: NSRange?; var distance: CGFloat = 0 }
+    private var resizeAnchor: Place?
+    private var slowStart: DispatchWorkItem?
+    private var showsPreparing = false
+    private(set) var zoom: CGFloat
 
-    init() {
+    init(preferences: UserDefaults = .standard, speech: SpeechController? = nil) {
+        self.preferences = preferences
+        self.speech = speech ?? SpeechController(preferences: preferences)
+        let stored = preferences.double(forKey: "native.zoom")
+        zoom = stored >= 0.7 && stored <= 2 ? stored : 1
         let storage = NSTextStorage()
         storage.addLayoutManager(highlightLayout)
-        let container = NSTextContainer(size: NSSize(width: 660, height: CGFloat.greatestFiniteMagnitude))
-        container.widthTracksTextView = true
+        let container = NSTextContainer(size: NSSize(width: 572, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true; container.lineFragmentPadding = 0
         highlightLayout.addTextContainer(container)
         textView = ReadingTextView(frame: .zero, textContainer: container)
         super.init(nibName: nil, bundle: nil)
-        speech.onClearWord = { [weak self] in self?.highlightLayout.word = nil }
-        speech.onSentence = { [weak self] in self?.highlightLayout.sentence = $0 }
-        speech.onWord = { [weak self] in self?.highlight($0) }
-        speech.onChange = { [weak self] in self?.updatePlayback() }
+        self.speech.onClearWord = { [weak self] in self?.guide.mark(word: nil) }
+        self.speech.onSentence = { [weak self] in self?.guide.mark(sentence: $0) }
+        self.speech.onWord = { [weak self] in self?.highlight($0) }
+        self.speech.onDestination = { [weak self] in self?.highlight($0, waiting: true) }
+        self.speech.onChange = { [weak self] in self?.updatePlayback() }
         textView.onReadHere = { [weak self] position in
             guard let self, !self.isWelcome,
                   self.speech.document.words.contains(where: { NSLocationInRange(position, $0) }) else { return }
-            self.onInteraction?(); self.speech.seek(to: position)
+            self.onInteraction?(); self.guide.resumeFollowing(); self.speech.seek(to: position)
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
-        let glass = PanelSurface()
-        glass.clipsToBounds = true; glass.wantsLayer = true; glass.layer?.cornerRadius = 20; glass.layer?.masksToBounds = true
-        glass.layer?.borderWidth = 1; glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
-        view = glass
-        let mark = WaveView(); mark.setAccessibilityLabel("Spokn")
-        let brand = Design.stack([Design.label("Spokn", size: 15, weight: .semibold), sourceLabel], spacing: 4)
-        let close = Design.button("xmark", label: "Dismiss · Escape", target: self, action: #selector(dismissPanel))
-        let paste = Design.button("doc.on.clipboard", label: "Paste and read · ⌘V", target: self, action: #selector(pasteText))
-        voicePicker.controlSize = .regular; voicePicker.font = .systemFont(ofSize: 12, weight: .medium)
-        voicePicker.bezelStyle = .rounded; voicePicker.isBordered = true
-        voicePicker.target = self; voicePicker.action = #selector(changeVoice)
-        voicePicker.setAccessibilityLabel("Voice for detected language")
-        voicePicker.translatesAutoresizingMaskIntoConstraints = false
-        voicePicker.widthAnchor.constraint(equalToConstant: 244).isActive = true
-        voicePicker.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        preview = Design.button("speaker.wave.2", label: "Preview selected voice", target: self, action: #selector(previewVoice))
-        let voiceRow = Design.stack([voicePicker, preview], orientation: .horizontal, spacing: 6)
-        let voiceControl = Design.stack([voiceHeading, voiceRow], spacing: 4)
-        voiceControl.alignment = .width
-        let header = Design.stack([mark, brand, NSView(), voiceControl, paste, close], orientation: .horizontal, spacing: 12)
-        header.wantsLayer = true
-        headerChrome.install(header); glass.addSubview(headerChrome)
-
-        textView.clipsToBounds = true; scroll.contentView.clipsToBounds = true
+        let page = PanelSurface(frame: NSRect(x: 0, y: 0, width: 640, height: 448))
+        view = page
         textView.isEditable = false; textView.isSelectable = true
         textView.drawsBackground = false; textView.isRichText = true
         textView.isVerticallyResizable = true; textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]; textView.textContainerInset = NSSize(width: 28, height: 16)
+        textView.autoresizingMask = [.width]
         textView.minSize = .zero; textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        // Links keep the colour that was checked for contrast.
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         textView.setAccessibilityLabel("Reading text")
-        scroll.wantsLayer = true
-        scroll.documentView = textView; scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.borderType = .noBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false; glass.addSubview(scroll)
-
-        previous = Design.button("backward.end", label: "Previous sentence · ←", target: self, action: #selector(back))
-        next = Design.button("forward.end", label: "Next sentence · →", target: self, action: #selector(forward))
-        play = NSButton(image: Design.symbol("play.fill", "Play", size: 18)!, target: self, action: #selector(toggle))
-        play.bezelStyle = .circular; play.isBordered = false; play.contentTintColor = .white
-        play.wantsLayer = true; play.layer?.backgroundColor = Design.accent.cgColor; play.layer?.cornerRadius = 23
-        play.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([play.widthAnchor.constraint(equalToConstant: 46), play.heightAnchor.constraint(equalToConstant: 46)])
-        play.setAccessibilityLabel("Play or pause")
-        speed.cell = SpeedSliderCell()
-        speed.minValue = 0.5; speed.maxValue = 2
-        speed.target = self; speed.action = #selector(changeSpeed); speed.isContinuous = true
-        speed.numberOfTickMarks = 7; speed.allowsTickMarkValuesOnly = true; speed.tickMarkPosition = .below
-        speed.controlSize = .regular; speed.setAccessibilityLabel("Reading speed")
-        speed.toolTip = "Reading speed · 0.5× to 2×"; speed.translatesAutoresizingMaskIntoConstraints = false
-        speed.widthAnchor.constraint(equalToConstant: 250).isActive = true
-        speed.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        speedLabel.alignment = .right
-        speedLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let scale = SpeedScaleView(slider: speed)
-        let speedTitle = Design.stack([Design.label("READING SPEED", size: 9, weight: .semibold, color: .secondaryLabelColor), NSView(), speedLabel], orientation: .horizontal, spacing: 10)
-        let speedTrack = Design.stack([speedTitle, speed, scale], spacing: 3)
-        speedTrack.alignment = .width
-        scale.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let controls = Design.stack([previous, play, next, NSView(), speedTrack], orientation: .horizontal, spacing: 12)
-        let hint = Design.label("Esc to dismiss", size: 10, color: .tertiaryLabelColor)
-        selectionAccess.bezelStyle = .rounded
-        selectionAccess.controlSize = .small
-        selectionAccess.target = self; selectionAccess.action = #selector(enableSelectionAccess)
-        let detail = Design.stack([statusLabel, NSView(), selectionAccess, hint], orientation: .horizontal, spacing: 12)
-        let footer = Design.stack([controls, detail], spacing: 14)
-        footer.wantsLayer = true
-        footer.alignment = .width; footerChrome.install(footer); glass.addSubview(footerChrome)
-        progress.isIndeterminate = false; progress.minValue = 0; progress.maxValue = 1
-        progress.style = .bar; progress.controlSize = .small; progress.translatesAutoresizingMaskIntoConstraints = false
-        glass.addSubview(progress)
+        scroll.documentView = textView; scroll.drawsBackground = false; scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
+        scroll.automaticallyAdjustsContentInsets = false; scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        guide = ReadingGuide(layout: highlightLayout, text: textView, scroll: scroll)
+        guide.onFollowChange = { [weak self] in self?.updateLeadingSlot() }
+        strip = PlayerStrip(target: self, back: #selector(back), toggle: #selector(toggle), forward: #selector(forward), dismiss: #selector(dismissPanel), voices: #selector(showVoices), speeds: #selector(showSpeed), follow: #selector(followVoice))
+        welcome = WelcomeView(target: self, paste: #selector(pasteText), access: #selector(enableSelectionAccess), natural: #selector(getNaturalVoice))
+        for part in [scroll, welcome, strip] as [NSView] { page.addSubview(part) }
         NSLayoutConstraint.activate([
-            headerChrome.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 28), headerChrome.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -20),
-            headerChrome.topAnchor.constraint(equalTo: glass.topAnchor, constant: 20), headerChrome.heightAnchor.constraint(equalToConstant: 48),
-            scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: headerChrome.bottomAnchor, constant: 18),
-            footerChrome.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 28), footerChrome.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -28),
-            footerChrome.bottomAnchor.constraint(equalTo: progress.topAnchor, constant: -20),
-            progress.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 28), progress.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -28),
-            progress.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -14), progress.heightAnchor.constraint(equalToConstant: 3)
+            scroll.leadingAnchor.constraint(equalTo: page.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: page.topAnchor), scroll.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            welcome.leadingAnchor.constraint(equalTo: page.leadingAnchor), welcome.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            welcome.topAnchor.constraint(equalTo: page.topAnchor), welcome.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: page.leadingAnchor), strip.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: page.bottomAnchor)
         ])
-        expandedTextBottom = scroll.bottomAnchor.constraint(equalTo: progress.topAnchor, constant: -12)
-        compactTextBottom = scroll.bottomAnchor.constraint(equalTo: footerChrome.topAnchor, constant: -20)
-        compactTextBottom?.isActive = true
-        footerChrome.onReveal = { [weak self] visible in
-            guard let self else { return }
-            self.compactTextBottom?.isActive = false; self.expandedTextBottom?.isActive = false
-            (visible ? self.compactTextBottom : self.expandedTextBottom)?.isActive = true
-            self.view.layoutSubtreeIfNeeded()
-        }
+        page.onWillResize = { [weak self] in self?.rememberPlace() }
+        page.onLayout = { [weak self] in self?.fitPage() }
+        page.onAppearance = { [weak self] in self?.renderIfAppearanceChanged() }
         showWelcome()
     }
 
+    // MARK: Page
     func showWelcome(message: String? = nil) {
         _ = view
-        isWelcome = true; speech.stop(); highlightLayout.word = nil; highlightLayout.sentence = nil
-        headerChrome.fadesWhenIdle = false; footerChrome.fadesWhenIdle = false
-        sourceLabel.stringValue = "A LITTLE SPACE TO LISTEN"
-        let title = "Your words. A moment of clarity.\n\n"
-        let copy = message ?? "Select something you'd like to hear, then press ⌘⇧S. Spokn stays beside your work as it reads aloud.\n\nClick a word to jump there. Hover over the controls to bring them back, or press Escape to dismiss. You can also paste with ⌘V."
-        let rich = NSMutableAttributedString(string: title + copy)
-        rich.addAttribute(.font, value: NSFont.systemFont(ofSize: 29, weight: .semibold), range: NSRange(location: 0, length: (title as NSString).length))
-        render(rich); updatePlayback()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isWelcome else { return }
-            self.scroll.contentView.scroll(to: .zero)
-            self.scroll.reflectScrolledClipView(self.scroll.contentView)
-        }
+        isWelcome = true; speech.stop(); guide.clear()
+        welcome.show(message); welcome.isHidden = false; scroll.isHidden = true
+        updatePlayback()
     }
     func load(_ capture: CapturedText) {
         _ = view
         onInteraction?(); rateCommit?.cancel(); rateCommit = nil
+        // Stop the old text before a pending speed could restart it.
+        speech.stop(); guide.clear()
         if let pendingRate { speech.setRate(pendingRate); self.pendingRate = nil }
-        isWelcome = false
-        headerChrome.fadesWhenIdle = true; footerChrome.fadesWhenIdle = true
-        highlightLayout.word = nil; highlightLayout.sentence = nil
-        sourceLabel.stringValue = capture.source.uppercased()
+        isWelcome = false; welcome.isHidden = true; scroll.isHidden = false
+        view.window?.title = capture.source.isEmpty ? "Spokn" : "Spokn · \(capture.source)"
         let document = ReadingDocument(attributedText: TextFormatting.prepare(capture.content))
-        render(document.attributedText); speech.load(document); scroll.contentView.scroll(to: .zero)
+        speech.load(document); render()
+        guide.scrollToTop()
         speech.start()
     }
-    private func render(_ captured: NSAttributedString) {
-        // Preserve text, emphasis, lists, indents and links. Normalize ink and type scale for the panel.
-        let result = NSMutableAttributedString(attributedString: captured)
-        let full = NSRange(location: 0, length: result.length)
-        result.removeAttribute(.backgroundColor, range: full)
-        result.removeAttribute(.attachment, range: full)
-        result.addAttribute(.foregroundColor, value: NSColor.labelColor, range: full)
-        captured.enumerateAttributes(in: full) { attributes, range, _ in
-            let original = attributes[.font] as? NSFont
-            let size = original.map { min(32, max(18, $0.pointSize * (21 / 14))) } ?? 21
-            var font = NSFont.systemFont(ofSize: size)
-            if let original {
-                let traits = NSFontManager.shared.traits(of: original)
-                if traits.contains(.fixedPitchFontMask) { font = .monospacedSystemFont(ofSize: min(size, 19), weight: .regular) }
-                font = NSFontManager.shared.convert(font, toHaveTrait: traits.intersection([.boldFontMask, .italicFontMask]))
-            }
-            result.addAttribute(.font, value: font, range: range)
-            let paragraph = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-            paragraph.lineSpacing = 7; paragraph.paragraphSpacing = max(10, paragraph.paragraphSpacing)
-            // Wide source layouts should wrap naturally within the floating panel.
-            paragraph.firstLineHeadIndent = min(40, paragraph.firstLineHeadIndent)
-            paragraph.headIndent = min(40, paragraph.headIndent); paragraph.tailIndent = 0
-            result.addAttribute(.paragraphStyle, value: paragraph, range: range)
+    private func render() {
+        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        shownDark = dark
+        keepingPlace {
+            textView.textStorage?.setAttributedString(ReadingAppearance.display(speech.document.attributedText, dark: dark, zoom: zoom))
         }
-        textView.textStorage?.setAttributedString(result)
     }
-    private func highlight(_ word: NSRange) {
+    private func renderIfAppearanceChanged() {
+        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        guard dark != shownDark, !isWelcome else { return }
+        render()
+    }
+    private func fitPage() {
+        let width = scroll.contentView.bounds.width
+        guard width > 0 else { return }
+        guard width != laidOutWidth else {
+            if resizeAnchor != nil { keepingPlace {} }
+            return
+        }
+        keepingPlace {
+            laidOutWidth = width
+            let side: CGFloat = width <= 460 ? 24 : width < 580 ? 28 : 34
+            textView.textContainerInset = NSSize(width: max(side, (width - 680) / 2), height: width <= 460 ? 20 : 26)
+        }
+    }
+    /// Lays the page out again without moving the line the reader is looking at.
+    private func keepingPlace(_ change: () -> Void) {
+        let anchor = resizeAnchor ?? place()
+        guide.isAdjusting = true
+        defer { guide.isAdjusting = false; resizeAnchor = nil }
+        change()
+        if let container = textView.textContainer { highlightLayout.ensureLayout(for: container) }
+        textView.sizeToFit()
+        guide.relayout()
+        guard let range = anchor.range, let line = highlightLayout.highlightRects(for: range).first else { return }
+        let limit = max(0, textView.frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(limit, max(0, line.minY + textView.textContainerOrigin.y - anchor.distance))))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+    /// The views resize one after the other. Note the place before the first one moves.
+    private func rememberPlace() {
+        guard resizeAnchor == nil, !isWelcome else { return }
+        resizeAnchor = place(); guide.isAdjusting = true
+    }
+    private func place() -> Place {
+        let page = scroll.contentView.bounds
+        let origin = textView.textContainerOrigin
+        let words = highlightLayout.word.map { [$0] } ?? []
+        if let word = words.first, let line = highlightLayout.highlightRects(for: word).first, page.minY...page.maxY ~= line.midY + origin.y {
+            return Place(range: word, distance: line.minY + origin.y - page.minY)
+        } else if page.minY > 1, let index = textView.character(at: NSPoint(x: origin.x + 4, y: page.minY + 20)) {
+            let range = NSRange(location: index, length: 1)
+            if let line = highlightLayout.highlightRects(for: range).first { return Place(range: range, distance: line.minY + origin.y - page.minY) }
+        }
+        return Place()
+    }
+    private func highlight(_ word: NSRange, waiting: Bool = false) {
         guard !isWelcome, NSMaxRange(word) <= textView.string.utf16.count else { return }
-        let sentence = speech.document.sentence(containing: word)
-        highlightLayout.sentence = sentence; highlightLayout.word = word
-        // Follow each word only when it leaves the viewport; long sentences remain readable.
-        let glyphs = highlightLayout.glyphRange(forCharacterRange: word, actualCharacterRange: nil)
-        if let container = textView.textContainer {
-            let rect = highlightLayout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
-            if !textView.visibleRect.insetBy(dx: 0, dy: 24).contains(rect) { textView.scrollRangeToVisible(word) }
-        }
+        guide.mark(sentence: speech.document.sentence(containing: word))
+        guide.mark(word: word, waiting: waiting)
+        updateProgress()
     }
-    func refreshEnvironment() {
-        speech.refreshVoices()
-        updatePlayback()
+    func setZoom(_ value: CGFloat) {
+        zoom = min(2, max(0.7, (value * 10).rounded() / 10)); preferences.set(Double(zoom), forKey: "native.zoom")
+        if !isWelcome { render() }
     }
-    func revealControlsForKeyboard() {
-        headerChrome.revealForKeyboard(); footerChrome.revealForKeyboard()
-    }
-    @objc private func enableSelectionAccess() { onInteraction?(); MacIntegration.openAccessibility() }
-    @objc private func previewVoice() { onInteraction?(); if speech.isPreviewing { speech.toggle() } else { speech.previewVoice() } }
+
+    // MARK: Controls
+    func refreshEnvironment() { speech.refreshVoices(); updatePlayback() }
     private func updatePlayback() {
         guard isViewLoaded else { return }
         let state = speech.state
-        // Preparation and errors need visible feedback even when the pointer is elsewhere.
-        footerChrome.fadesWhenIdle = !isWelcome && !speech.isStarting && speech.playbackError == nil
-        selectionAccess.isHidden = !isWelcome || MacIntegration.accessibilityEnabled
-        preview.isEnabled = speech.canSpeak
-        preview.contentTintColor = speech.isPreviewing ? Design.accent : .secondaryLabelColor
-        play.image = Design.symbol(state == .speaking ? "pause.fill" : "play.fill", "Play or pause", size: 18)
-        play.isEnabled = speech.isPreviewing || (!isWelcome && speech.canSpeak && !speech.document.words.isEmpty)
-        previous.isEnabled = play.isEnabled; next.isEnabled = play.isEnabled
-        if pendingRate == nil { speed.floatValue = speech.rate; speedLabel.stringValue = Self.rateText(speech.rate) }
-        let language = Locale.current.localizedString(forLanguageCode: speech.document.language) ?? speech.document.language
-        updateVoiceMenu(language: language)
-        switch state {
-        case .idle: statusLabel.stringValue = isWelcome ? "Select text anywhere · ⌘⇧S" : (!speech.canSpeak ? "Install a voice in System Settings → Accessibility → Spoken Content" : "Ready · Space to play")
-        case .speaking: statusLabel.stringValue = speech.isStarting ? "Starting \(speech.activeVoiceName)…" : speech.isPreviewing ? "Voice preview" : "Listening · Space to pause"
-        case .paused: statusLabel.stringValue = "Paused · Space to resume"
-        case .finished: statusLabel.stringValue = "All read. Back to your day."
+        let readable = !isWelcome && !speech.document.words.isEmpty
+        strip.play.isEnabled = speech.isPreviewing || (readable && speech.canSpeak)
+        strip.previous.isEnabled = readable; strip.next.isEnabled = readable
+        strip.showPlaying(state == .speaking, finished: !isWelcome && state == .finished)
+        if pendingRate == nil { strip.showSpeed(SpeedPopover.text(speech.rate)) }
+        strip.showVoice(speech.activeVoiceName)
+        updatePreparing(); updateMessage(); updateLeadingSlot(); updateProgress(); updateWelcome()
+        if state == .idle { guide.clear() }
+        if state == .finished, previousState != .finished {
+            guide.mark(word: nil)
+            if !isWelcome { onFinish?() }
         }
-        if let message = speech.preparationStatus, state != .paused { statusLabel.stringValue = message }
-        if let error = speech.playbackError { statusLabel.stringValue = error }
-        statusLabel.toolTip = statusLabel.stringValue
-        statusLabel.maximumNumberOfLines = 2
-        progress.doubleValue = isWelcome ? 0 : state == .finished ? 1 : Double(speech.cursor.restartOffset) / Double(max(1, speech.document.utf16Count))
-        if state == .idle { highlightLayout.word = nil; highlightLayout.sentence = nil }
-        if !isWelcome && state == .finished && previousState != .finished { onFinish?() }
+        if state != previousState { announce(state) }
         previousState = state
+        (popover?.contentViewController as? VoicePopover)?.reload()
     }
-    private func updateVoiceMenu(language: String) {
-        let ids = speech.pocketVoices.map(\.identifier) + speech.matchingVoices.map(\.identifier)
-        if voiceMenuLanguage != speech.document.language || voiceMenuIDs != ids || voicePicker.numberOfItems == 0 {
-            voicePicker.removeAllItems()
-            voicePicker.addItem(withTitle: "Automatic")
-            for voice in speech.pocketVoices {
-                voicePicker.addItem(withTitle: "\(voice.name) · Pocket TTS")
-                voicePicker.lastItem?.representedObject = voice.identifier
-                voicePicker.lastItem?.toolTip = "Open source · on-device. First use downloads a language pack (about 450 MB for English/German) and shared word timing (about 470 MB)."
-            }
-            for voice in speech.matchingVoices {
-                let locale = Locale.current.localizedString(forIdentifier: voice.language) ?? voice.language
-                let region = Locale(identifier: voice.language).region?.identifier ?? voice.language
-                let quality = voice.quality == .premium && !voice.name.contains("Premium") ? " · Premium" : voice.quality == .enhanced && !voice.name.contains("Enhanced") ? " · Enhanced" : ""
-                voicePicker.addItem(withTitle: "\(voice.name) · \(region)\(quality)")
-                voicePicker.lastItem?.toolTip = locale
-                voicePicker.lastItem?.representedObject = voice.identifier
-            }
-            voicePicker.menu?.addItem(.separator())
-            voicePicker.addItem(withTitle: "Get more Apple voices…")
-            voicePicker.lastItem?.representedObject = "download-voices"
-            voicePicker.menu?.delegate = self
-            voiceMenuLanguage = speech.document.language; voiceMenuIDs = ids
+    private func updateWelcome() {
+        guard isWelcome else { return }
+        welcome.access.isHidden = MacIntegration.accessibilityEnabled
+        welcome.natural.isHidden = speech.naturalVoiceOffer == nil || speech.download != nil
+        if let offer = speech.naturalVoiceOffer { welcome.natural.title = "Download the natural voice \(offer.name)   \(offer.size)" }
+    }
+    private func updateProgress() {
+        if let fraction = speech.download?.fraction, speech.state != .speaking { strip.progress.set(fraction, label: "Download"); return }
+        let length = Double(max(1, speech.document.utf16Count))
+        strip.progress.isHidden = isWelcome
+        strip.progress.set(isWelcome ? 0 : speech.state == .finished ? 1 : Double(speech.cursor.restartOffset) / length, label: "Reading position")
+    }
+    /// Short waits pass without a word. Only a real delay deserves a message.
+    private func updatePreparing() {
+        guard speech.isStarting else { slowStart?.cancel(); slowStart = nil; showsPreparing = false; return }
+        guard slowStart == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.speech.isStarting else { return }
+            self.showsPreparing = true; self.updateLeadingSlot()
         }
-        let selected = speech.preferredVoiceID.flatMap { ids.firstIndex(of: $0).map { $0 + 1 } } ?? 0
-        voicePicker.selectItem(at: selected)
-        voiceHeading.stringValue = "VOICE · \(language.uppercased())"
-        let automaticName = selected == 0 ? speech.selectedVoice?.name : nil
-        voicePicker.item(at: 0)?.title = automaticName.map { "\($0) · Automatic" } ?? "Automatic voice"
-        voicePicker.isEnabled = true
-        voicePicker.toolTip = isWelcome ? "Choose a voice now. Spokn detects the language when you add text." : "Choose an Apple or open source \(language) voice"
-        voicePicker.setAccessibilityValue(voicePicker.title)
+        slowStart = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
-    func menuWillOpen(_ menu: NSMenu) { onInteraction?(); speech.refreshVoices() }
-    @objc private func changeVoice() {
-        onInteraction?()
-        let identifier = voicePicker.selectedItem?.representedObject as? String
-        if identifier == "download-voices" {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent") { NSWorkspace.shared.open(url) }
-            voicePicker.selectItem(at: speech.preferredVoiceID.flatMap { voiceMenuIDs.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
-        } else {
-            speech.selectVoice(identifier)
-            if isWelcome && !speech.isPreviewing { speech.previewVoice() }
-        }
+    private func updateMessage() {
+        if let error = speech.playbackError {
+            strip.show(.init(text: error.summary, isError: true, detail: error.detail, actions: [
+                .init(title: "Retry") { [weak self] in self?.onInteraction?(); self?.speech.retry() },
+                .init(title: "Voices") { [weak self] in self?.showVoices() }
+            ]))
+        } else if let download = speech.download, isWelcome || speech.state != .speaking {
+            let percent = download.fraction.map { " · \(Int($0 * 100)) %" } ?? "…"
+            strip.show(.init(text: "\(download.title)\(percent)", actions: [.init(title: "Cancel") { [weak self] in self?.speech.cancelDownload() }]))
+        } else { strip.show(nil) }
     }
-    private static func rateText(_ value: Float) -> String { String(format: "%.2f", value).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression) + "×" }
-    @objc func toggle() { guard !isWelcome || speech.isPreviewing else { return }; onInteraction?(); speech.toggle() }
-    @objc func back() { guard !isWelcome else { return }; onInteraction?(); speech.skip(-1) }
-    @objc func forward() { guard !isWelcome else { return }; onInteraction?(); speech.skip(1) }
-    @objc private func dismissPanel() { onDismiss?() }
-    @objc private func pasteText() { onPaste?() }
-    @objc private func changeSpeed() {
+    private func updateLeadingSlot() {
+        let following = isWelcome || guide.isFollowing || speech.state == .idle || speech.state == .finished
+        strip.showFollow(following ? nil : guide.currentLineDirection)
+        strip.showStatus(showsPreparing && following ? "Preparing \(speech.activeVoiceName)…" : nil)
+    }
+    private func announce(_ state: SpeechController.State) {
+        guard NSWorkspace.shared.isVoiceOverEnabled, !isWelcome, let window = view.window else { return }
+        let text = switch state { case .paused: "Paused"; case .finished: "Finished reading"; default: "" }
+        guard !text.isEmpty else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    // MARK: Popovers
+    @objc func showVoices() {
         onInteraction?()
-        let value = SpeechController.snappedRate(speed.floatValue)
-        speed.floatValue = value
-        pendingRate = value; speedLabel.stringValue = Self.rateText(value)
+        if closePopover(VoicePopover.self) { return }
+        speech.refreshVoices()
+        let list = VoicePopover(speech: speech); list.onClose = { [weak self] in self?.popover?.close() }
+        present(list, from: strip.voice.isHidden ? strip : strip.voice)
+    }
+    @objc func showSpeed() {
+        onInteraction?()
+        if closePopover(SpeedPopover.self) { return }
+        let speed = SpeedPopover(); _ = speed.view
+        speed.slider.floatValue = pendingRate ?? speech.rate
+        speed.onChange = { [weak self] in self?.changeSpeed($0) }
+        present(speed, from: strip.speed)
+        speed.view.window?.makeFirstResponder(speed.slider)
+    }
+    private func closePopover<Content>(_ content: Content.Type) -> Bool {
+        guard let popover, popover.isShown else { return false }
+        let same = popover.contentViewController is Content
+        popover.close(); return same
+    }
+    /// Closes an open list first. Escape then stops reading only on the second press.
+    func dismissPopover() -> Bool {
+        guard let popover, popover.isShown else { return false }
+        popover.close(); return true
+    }
+    private func present(_ content: NSViewController, from anchor: NSView) {
+        let popover = NSPopover(); popover.contentViewController = content; popover.behavior = .transient
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; popover.delegate = self
+        self.popover = popover
+        guard view.window != nil else { return }
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+    func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === popover { popover = nil }
+        view.window?.makeFirstResponder(textView)
+    }
+
+    // MARK: Actions
+    func changeSpeed(_ value: Float) {
+        onInteraction?()
+        pendingRate = value; strip.showSpeed(SpeedPopover.text(value))
         rateCommit?.cancel()
-        // Debounce slider scrubbing so dragging doesn't repeatedly interrupt the voice.
+        // Debounce slider scrubbing so dragging doesn't repeatedly interrupt an Apple voice.
         let commit = DispatchWorkItem { [weak self] in
             guard let self, let rate = self.pendingRate else { return }
             self.pendingRate = nil; self.speech.setRate(rate)
         }
         rateCommit = commit; DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: commit)
     }
+    @objc func followVoice() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing() }
+    @objc func toggle() { guard !isWelcome || speech.isPreviewing else { return }; onInteraction?(); speech.toggle() }
+    @objc func back() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(); speech.skip(-1) }
+    @objc func forward() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(); speech.skip(1) }
+    @objc private func dismissPanel() { onDismiss?() }
+    @objc func pasteText() { onPaste?() }
+    @objc private func enableSelectionAccess() { onInteraction?(); MacIntegration.openAccessibility() }
+    @objc private func getNaturalVoice() { onInteraction?(); if let offer = speech.naturalVoiceOffer { speech.selectVoice(offer.identifier) } }
 }

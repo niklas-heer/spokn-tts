@@ -2,6 +2,8 @@ import AppKit
 import NaturalLanguage
 
 struct ReadingDocument {
+    /// Finished speech belongs to one loaded text, even if two texts read the same.
+    let id = UUID()
     let attributedText: NSAttributedString
     let text: String
     let words: [NSRange]

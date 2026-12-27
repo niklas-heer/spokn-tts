@@ -95,10 +95,14 @@ import AppKit
         #expect(panel.styleMask.contains(.nonactivatingPanel))
         #expect(panel.canBecomeKey)
         #expect(!panel.canBecomeMain)
-        #expect(panel.frame.width == 720)
-        #expect(panel.frame.height == 480)
-        #expect(controller.reader.scroll.frame.height > 200)
-        #expect(controller.reader.scroll.frame.height < 400)
+        #expect(panel.frame.size == NSSize(width: 640, height: 448))
+        #expect(controller.reader.scroll.frame.height == 392)
+        #expect(controller.reader.strip.frame.height == 56)
+    }
+    @Test func panelStaysOnScreenAndKeepsItsPlacePerDisplay() {
+        let screen = NSRect(x: 16, y: 16, width: 1_000, height: 700)
+        #expect(FloatingPanelController.fit(NSRect(x: 900, y: -50, width: 640, height: 448), in: screen) == NSRect(x: 376, y: 16, width: 640, height: 448))
+        #expect(FloatingPanelController.fit(NSRect(x: 0, y: 0, width: 2_000, height: 2_000), in: screen) == screen)
     }
     @Test func completionStaysVisibleUnlessEnabledAndReopeningCancelsDismissal() async throws {
         _ = NSApplication.shared
@@ -114,7 +118,7 @@ import AppKit
             try await Task.sleep(for: .milliseconds(100))
         }
         #expect(controller.reader.speech.state == .finished)
-        #expect(controller.reader.view.frame.height == 480)
+        #expect(controller.reader.view.frame.height == 448)
         try await Task.sleep(for: .milliseconds(1500))
         #expect(controller.window?.isVisible == true)
         controller.dismissAfterPlayback = true
@@ -156,58 +160,92 @@ import AppKit
         #expect(wraps.allSatisfy { abs($0.height - wordRect.height) < 0.1 })
         #expect(reader.highlightLayout.highlightRects(for: NSRange(location: Int.max, length: 5)).isEmpty)
     }
+    /// Pictures of every state, to look at: `SPOKN_RENDER_PREVIEW=1 swift test --filter renderPreview`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOKN_RENDER_PREVIEW"] != nil))
     func renderPreview() throws {
         _ = NSApplication.shared
-        let controller = FloatingPanelController()
-        let reader = controller.reader
-        let text = "# A little space to listen.\n\nSometimes the best way to **understand** an idea is to hear it aloud.\n\n- Listen to the rhythm.\n- Notice what stands out.\n\nClick any word to revisit a thought. Spokn stays beside your work, and its controls quietly fade to give these words more room."
-        reader.load(CapturedText(content: NSAttributedString(string: text), source: "Preview"))
-        reader.speech.toggle()
-        defer { reader.speech.stop() }
-        let word = (reader.textView.string as NSString).range(of: "understand")
-        reader.highlightLayout.sentence = reader.speech.document.sentence(containing: word)
-        reader.highlightLayout.word = word
-        for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", NSAppearance.Name.aqua), ("focus", NSAppearance.Name.darkAqua)] {
-            reader.headerChrome.setHovered(name != "focus"); reader.footerChrome.setHovered(name != "focus")
-            reader.view.appearance = NSAppearance(named: appearance)
+        let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/native")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let markdown = "# A night on the salt marsh\n\nAt low tide, the path to the hide was dry. We could **hear the curlews** calling across the creek before we saw them.\n\nBy dusk we had two entries in the [field notes](https://example.com).\n\n- A barn owl flew low over the reeds.\n- Three hares sat on the sea wall.\n\nI saved the recording as `marsh.wav`. You can hear the wind turn halfway through."
+        let long = markdown + "\n\n" + (1...12).map { "Paragraph \($0) goes on about the tide, the wind and the birds that crossed the marsh that evening." }.joined(separator: "\n\n")
+        let suite = "SpoknPictures.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func picture(_ name: String, text: String?, word: String?, dark: Bool, size: NSSize = FloatingPanelController.standardSize, prepare: (ReaderController) -> Void = { _ in }) throws {
+            // Every natural voice counts as installed, as on a Mac that has been used for a while.
+            let speech = SpeechController(preferences: preferences, neural: NeuralReader(source: FakeSource(), output: FakeOutput()))
+            let controller = FloatingPanelController(preferences: preferences, speech: speech), reader = controller.reader
+            controller.window?.setContentSize(size)
+            reader.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             reader.view.layoutSubtreeIfNeeded()
+            if let text { reader.load(CapturedText(content: NSAttributedString(string: text), source: "Preview")); reader.speech.toggle() }
+            defer { reader.speech.stop() }
+            if let word {
+                let range = (reader.textView.string as NSString).range(of: word)
+                reader.guide.mark(sentence: reader.speech.document.sentence(containing: range)); reader.guide.mark(word: range)
+            }
+            prepare(reader)
+            reader.guide.settle(); reader.view.layoutSubtreeIfNeeded()
             let bitmap = try #require(reader.view.bitmapImageRepForCachingDisplay(in: reader.view.bounds))
             reader.view.cacheDisplay(in: reader.view.bounds, to: bitmap)
-            let data = try #require(bitmap.representation(using: .png, properties: [:]))
-            let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/native")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: folder.appendingPathComponent("preview-\(name).png"))
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("preview-\(name).png"))
+        }
+        try picture("light", text: markdown, word: "hide", dark: false)
+        try picture("dark", text: markdown, word: "hide", dark: true)
+        try picture("code", text: markdown, word: "marsh.wav", dark: false)
+        try picture("narrow", text: markdown, word: "curlews", dark: true, size: NSSize(width: 420, height: 300))
+        try picture("wide", text: markdown, word: "reeds", dark: false, size: NSSize(width: 940, height: 520))
+        try picture("welcome-light", text: nil, word: nil, dark: false)
+        try picture("welcome-dark", text: nil, word: nil, dark: true)
+        try picture("message", text: markdown, word: "entries", dark: false) { $0.strip.show(.init(text: "Alba stopped.", isError: true, actions: [.init(title: "Retry") {}, .init(title: "Voices") {}])) }
+        try picture("detached", text: long, word: "hide", dark: true) { reader in
+            reader.scroll.contentView.scroll(to: NSPoint(x: 0, y: 420))
+            #expect(!reader.guide.isFollowing)
+        }
+        for dark in [false, true] {
+            let speech = SpeechController(); speech.load(ReadingDocument(attributedText: NSAttributedString(string: markdown)))
+            for (name, content) in [("voices", VoicePopover(speech: speech)), ("speed", SpeedPopover())] as [(String, NSViewController)] {
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 380), styleMask: .borderless, backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); window.contentViewController = content
+                window.backgroundColor = .windowBackgroundColor
+                window.setFrameOrigin(NSPoint(x: -9_000, y: -9_000)); window.orderBack(nil); defer { window.orderOut(nil) }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                content.view.layoutSubtreeIfNeeded()
+                let bitmap = try #require(content.view.bitmapImageRepForCachingDisplay(in: content.view.bounds))
+                content.view.cacheDisplay(in: content.view.bounds, to: bitmap)
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("preview-\(name)-\(dark ? "dark" : "light").png"))
+            }
         }
     }
-    @Test func speedScaleUsesQuarterSteps() {
+    @Test func speedUsesQuarterSteps() {
         for (input, expected): (Float, Float) in [(0.51, 0.5), (0.72, 0.75), (0.99, 1), (1.24, 1.25), (1.49, 1.5), (1.76, 1.75), (1.99, 2)] {
             #expect(SpeechController.snappedRate(input) == expected)
         }
-        let reader = ReaderController(); _ = reader.view
-        #expect(reader.speed.numberOfTickMarks == 7)
-        #expect(reader.speed.allowsTickMarkValuesOnly)
-        #expect(reader.speed.tickMarkValue(at: 2) == 1)
+        let popover = SpeedPopover(); _ = popover.view
+        #expect(popover.slider.numberOfTickMarks == 7)
+        #expect(popover.slider.allowsTickMarkValuesOnly)
+        #expect(popover.slider.tickMarkValue(at: 2) == 1)
     }
-    @Test func visibleVoicePickerCanChangeVoiceOnWelcomeScreen() throws {
+    @Test func voicesCanBeChosenOnTheWelcomePage() throws {
         _ = NSApplication.shared
-        let panel = FloatingPanelController()
-        let reader = panel.reader
+        let suite = "SpoknVoices.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let reader = FloatingPanelController(preferences: preferences).reader
         reader.view.layoutSubtreeIfNeeded()
-        let picker = reader.voicePicker
-        #expect(picker.isEnabled)
-        #expect(picker.isBordered)
-        #expect(picker.frame.width >= 240)
-        #expect(!picker.isHiddenOrHasHiddenAncestor)
-        let original = reader.speech.preferredVoiceID
-        defer { reader.speech.stop(); reader.speech.selectVoice(original); reader.speech.stop() }
-        guard let voice = reader.speech.matchingVoices.first else { return }
-        #expect(picker.title.contains(reader.speech.selectedVoice!.name))
-        let item = try #require(picker.itemArray.first(where: { $0.representedObject as? String == voice.identifier }))
-        picker.select(item)
-        #expect(picker.sendAction(picker.action, to: picker.target))
+        #expect(reader.isWelcome)
+        #expect(!reader.strip.voice.isHiddenOrHasHiddenAncestor)
+        #expect(reader.strip.voice.attributedTitle.string.contains(reader.speech.activeVoiceName))
+        let list = VoicePopover(speech: reader.speech); _ = list.view
+        let options = reader.speech.voiceOptions
+        #expect(options.first?.kind == .automatic)
+        #expect(options.filter(\.isChosen).count == 1)
+        #expect(list.rows.count >= options.count + 1)
+        guard let voice = options.last(where: { $0.kind == .apple }) else { return }
+        reader.speech.selectVoice(voice.identifier)
         #expect(reader.speech.selectedVoice?.identifier == voice.identifier)
-        #expect(picker.title.contains(voice.name))
+        #expect(reader.speech.voiceOptions.first(where: \.isChosen)?.identifier == voice.identifier)
+        #expect(reader.strip.voice.attributedTitle.string.contains(voice.name))
     }
     @Test func voicePreferencesAreRestrictedAndRememberedPerLanguage() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
@@ -245,10 +283,10 @@ import AppKit
         let rich = NSAttributedString(string: "Bold thought. Another sentence.", attributes: [.font: NSFont.boldSystemFont(ofSize: 14)])
         reader.textView.textStorage?.setAttributedString(rich)
         let word = NSRange(location: 0, length: 4)
-        reader.highlightLayout.sentence = NSRange(location: 0, length: 13)
-        reader.highlightLayout.word = word
+        reader.guide.mark(sentence: NSRange(location: 0, length: 13)); reader.guide.mark(word: word)
+        #expect(!reader.highlightLayout.marks.word.isEmpty)
         #expect(reader.textView.attributedString().isEqual(to: rich))
-        reader.highlightLayout.word = nil; reader.highlightLayout.sentence = nil
+        reader.guide.clear()
         #expect(reader.textView.attributedString().isEqual(to: rich))
     }
 
@@ -300,23 +338,85 @@ import AppKit
         #expect(reader.textView.character(at: NSPoint(x: 700, y: 1000)) == nil)
     }
 
-    @Test func idleControlsMakeRoomAndRestoreOnHoverOrKeyboard() {
+    @Test func thePageNeverMovesForControlsOrMessages() throws {
         _ = NSApplication.shared
-        let panel = FloatingPanelController()
-        let reader = panel.reader
+        let reader = FloatingPanelController().reader
+        reader.load(CapturedText(content: NSAttributedString(string: "A thought to read. Another one follows it."), source: "Test"))
+        defer { reader.speech.stop() }
         reader.view.layoutSubtreeIfNeeded()
-        let compactHeight = reader.scroll.frame.height
-        reader.footerChrome.fadesWhenIdle = true
-        reader.footerChrome.setHovered(false)
+        let frame = reader.scroll.frame
+        for step in [{ reader.toggle() }, { reader.strip.show(.init(text: "A problem", isError: true, actions: [.init(title: "Retry") {}])) }, { reader.strip.show(nil) }, { reader.speech.stop() }] {
+            step(); reader.view.layoutSubtreeIfNeeded()
+            #expect(reader.scroll.frame == frame)
+        }
+    }
+    @Test func theGuideKeepsTheLineInViewUntilTheReaderScrolls() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        let text = (1...60).map { "Sentence \($0) is here to fill the page with words." }.joined(separator: "\n\n")
+        reader.load(CapturedText(content: NSAttributedString(string: text), source: "Test"))
+        reader.speech.toggle(); defer { reader.speech.stop() }
         reader.view.layoutSubtreeIfNeeded()
-        #expect(!reader.footerChrome.revealed)
-        #expect(reader.scroll.frame.height > compactHeight + 50)
-        reader.footerChrome.setHovered(true)
-        #expect(reader.footerChrome.revealed)
-        #expect(abs(reader.scroll.frame.height - compactHeight) < 1)
-        reader.footerChrome.setHovered(false)
-        reader.revealControlsForKeyboard()
-        #expect(reader.footerChrome.revealed)
-        #expect(reader.headerChrome.revealed)
+        func show(_ sentence: Int) -> CGFloat {
+            reader.guide.mark(word: (reader.textView.string as NSString).range(of: "\(sentence) is")); reader.guide.settle()
+            let line = reader.highlightLayout.marks.word[0].midY + reader.textView.textContainerOrigin.y
+            return (line - reader.scroll.contentView.bounds.minY) / reader.scroll.contentView.bounds.height
+        }
+        #expect(show(1) < 0.2, "The first line stays at the top")
+        for sentence in 5...55 { let place = show(sentence); #expect(place > 0.2 && place < 0.62, "Sentence \(sentence) sits at \(place)") }
+        #expect(reader.guide.isFollowing)
+        reader.scroll.contentView.scroll(to: .zero)
+        #expect(!reader.guide.isFollowing)
+        #expect(show(20) > 1, "The page stays where the reader put it")
+        #expect(reader.scroll.contentView.bounds.minY == 0)
+        #expect(!reader.strip.follow.isHidden)
+        reader.followVoice(); reader.guide.settle()
+        #expect(reader.guide.isFollowing)
+        #expect(reader.strip.follow.isHidden)
+        #expect(reader.scroll.contentView.bounds.minY > 500)
+    }
+    @Test func resizingAndZoomingKeepTheLineInPlace() throws {
+        _ = NSApplication.shared
+        let suite = "SpoknZoom.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let panel = FloatingPanelController(preferences: preferences), reader = panel.reader
+        let text = (1...60).map { "Sentence \($0) is here to fill the page with quite a few more words than fit on one line." }.joined(separator: "\n\n")
+        reader.load(CapturedText(content: NSAttributedString(string: text), source: "Test"))
+        reader.speech.toggle(); defer { reader.speech.stop() }
+        reader.view.layoutSubtreeIfNeeded()
+        reader.guide.mark(word: (reader.textView.string as NSString).range(of: "30 is")); reader.guide.settle()
+        func distance() -> CGFloat { reader.highlightLayout.marks.word[0].minY + reader.textView.textContainerOrigin.y - reader.scroll.contentView.bounds.minY }
+        let before = distance(), content = reader.textView.string
+        for change in [{ reader.setZoom(1.4) }, { reader.setZoom(0.8) }, { panel.window?.setContentSize(NSSize(width: 460, height: 448)) }, { panel.window?.setContentSize(NSSize(width: 900, height: 448)) }] {
+            change(); reader.view.layoutSubtreeIfNeeded()
+            #expect(abs(distance() - before) < 3)
+            #expect(reader.guide.isFollowing)
+        }
+        #expect(reader.textView.string == content)
+        #expect(ReaderController(preferences: preferences).zoom == 0.8)
+    }
+    /// The longest text Spokn takes. Limits are generous so a busy build machine passes too.
+    @Test func longTextsStayQuick() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        let paragraph = "The tide went out before dawn, and **the whole marsh** began to tick and pop as the mud let go of its water. Nobody spoke for a while; there was a lot to hear.\n\n"
+        let text = String(repeating: paragraph, count: 99_000 / paragraph.count)
+        func milliseconds(_ work: () -> Void) -> Double { let start = CACurrentMediaTime(); work(); return (CACurrentMediaTime() - start) * 1_000 }
+        let load = milliseconds {
+            reader.load(CapturedText(content: NSAttributedString(string: text), source: "Test")); reader.view.layoutSubtreeIfNeeded()
+        }
+        reader.speech.toggle(); defer { reader.speech.stop() }
+        let words = reader.speech.document.words
+        let bitmap = try #require(reader.view.bitmapImageRepForCachingDisplay(in: reader.view.bounds))
+        var steps: [Double] = []
+        for index in stride(from: words.count - 200, to: words.count, by: 1) {
+            steps.append(milliseconds { reader.speech.onWord?(words[index]); reader.guide.settle() })
+        }
+        let draw = milliseconds { for _ in 0..<10 { reader.view.cacheDisplay(in: reader.view.bounds, to: bitmap) } } / 10
+        let seek = milliseconds { reader.speech.seek(to: words[words.count / 2].location) }
+        print(String(format: "PERF %d characters: load %.0f ms, word median %.2f ms, worst %.2f ms, whole page drawn in %.1f ms, seek %.1f ms", text.count, load, steps.sorted()[100], steps.max()!, draw, seek))
+        #expect(load < 4_000)
+        #expect(steps.sorted()[100] < 8, "A word mark has to fit into one frame")
     }
 }

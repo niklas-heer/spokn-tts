@@ -42,16 +42,16 @@ run = "bash scripts/release-native.sh"
 description = "Check shell script syntax"
 run = "bash -n scripts/build-native.sh scripts/build-dmg.sh scripts/install-native.sh scripts/bump-version.sh scripts/release-native.sh"
 
-[tasks.test-pocket]
-description = "Download and verify native Pocket TTS voices and word timing in English and German"
-env.SPOKN_VERIFY_POCKET = "1"
-run = "swift test --filter IntegrationTests.real"
-
-[tasks.benchmark-voices]
-description = "Compare the larger German Pocket model against the fast pack, including word timing"
-env.SPOKN_BENCHMARK_HQ = "1"
+[tasks.test-voices]
+description = "Measure start, jump and double-speed playback with the real English and German voices, without sound"
+env.SPOKN_SILENT = "1"
 env.NSUnbufferedIO = "YES"
-run = "swift test --filter IntegrationTests.benchmarkGermanQuality"
+run = """
+swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-release
+for language in en de; do
+  SPOKN_VERIFY_VOICES=$language swift test -c release -Xswiftc -enable-testing --scratch-path .build-release --skip-build --filter RealVoiceTests
+done
+"""
 
 [tasks.review-voices]
 description = "Generate repeated English/German pronunciation samples and recognition diagnostics"

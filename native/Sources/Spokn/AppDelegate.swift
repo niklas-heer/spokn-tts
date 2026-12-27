@@ -120,9 +120,7 @@ import Sparkle
     @objc private func stop() { integration.cancelCapture(); panel.dismiss() }
     @objc private func toggleAutoDismiss(_ sender: NSMenuItem) { panel.dismissAfterPlayback.toggle() }
     @objc private func accessibility() { MacIntegration.openAccessibility() }
-    @objc private func voices() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent") { NSWorkspace.shared.open(url) }
-    }
+    @objc private func voices() { MacIntegration.openVoices() }
     @objc private func checkForUpdates() {
         if let updater { updater.checkForUpdates(nil) } else { NSWorkspace.shared.open(Self.releasesURL) }
     }

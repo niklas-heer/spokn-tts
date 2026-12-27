@@ -46,6 +46,9 @@ final class MacIntegration {
     static func isExternalSource(_ application: NSRunningApplication) -> Bool {
         application.processIdentifier != ProcessInfo.processInfo.processIdentifier && application.activationPolicy == .regular
     }
+    static func openVoices() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent") { NSWorkspace.shared.open(url) }
+    }
     static func openAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)

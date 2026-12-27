@@ -7,12 +7,17 @@ import AppKit
     private(set) var cursor = SpeechCursor()
     private(set) var document = ReadingDocument(attributedText: NSAttributedString(string: ""))
     private var synthesizer = AVSpeechSynthesizer()
-    private let pocket = PocketSpeech()
-    private(set) var preparationStatus: String?
-    var pocketVoices: [PocketVoice] { PocketVoice.voices(for: document.language) }
-    var selectedPocketVoice: PocketVoice? { pocketVoices.first { $0.identifier == preferredVoiceID } }
-    var activeVoiceName: String { selectedPocketVoice.map { "\($0.name) · Pocket TTS" } ?? selectedVoice?.name ?? "No voice" }
-    var canSpeak: Bool { selectedPocketVoice != nil || selectedVoice != nil }
+    private let neural: NeuralReader
+    private(set) var naturalVoices: [NaturalVoice] = []
+    private var installed: Set<String> = []
+    /// The natural voice in use. Without a choice by the reader, the best installed one.
+    var naturalVoice: NaturalVoice? {
+        let ready = naturalVoices.filter { installed.contains($0.identifier) }
+        guard let preferredVoiceID else { return ready.first }
+        return ready.first { $0.identifier == preferredVoiceID }
+    }
+    var activeVoiceName: String { naturalVoice?.name ?? selectedVoice.map(Self.shortName) ?? "No voice" }
+    var canSpeak: Bool { naturalVoice != nil || selectedVoice != nil }
     private var utterance: AVSpeechUtterance?
     private var token: UUID?
     private var restartOnResume = false
@@ -20,14 +25,24 @@ import AppKit
     private(set) var isStarting = false
     private(set) var isPreviewing = false
     private var previewReturnState: State = .idle
-    private(set) var playbackError: String?
+    struct Problem: Equatable { let summary: String; let detail: String }
+    private(set) var playbackError: Problem?
+    /// A voice on its way. The current voice keeps reading until it's here.
+    struct Download { let voice: NaturalVoice; var preparation: SpeechPreparation; var title: String { preparation.title(for: voice) }; var fraction: Double? { preparation.fraction } }
+    private(set) var download: Download?
+    private var downloadTask: Task<Void, Never>?
+    private var failedDownload: NaturalVoice?
+    private var previewedVoiceID: String?
+    private var resumesAfterChoice = false
     var onChange: (() -> Void)?
     var onWord: ((NSRange) -> Void)?
+    /// Where reading will go on, before the voice says it.
+    var onDestination: ((NSRange) -> Void)?
     var onClearWord: (() -> Void)?
     var onSentence: ((NSRange) -> Void)?
     private(set) var rate: Float
-    var voices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices().sorted {
+    private var voices: [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) }.sorted {
             if $0.language != $1.language { return $0.language < $1.language }
             if $0.quality.rawValue != $1.quality.rawValue { return $0.quality.rawValue > $1.quality.rawValue }
             return $0.name < $1.name
@@ -49,19 +64,104 @@ import AppKit
         return true
     }
     func selectVoice(_ identifier: String?) {
-        guard identifier == nil || matchingVoices.contains(where: { $0.identifier == identifier }) || pocketVoices.contains(where: { $0.identifier == identifier }) else { return }
-        preferences.set(identifier, forKey: "native.voice.\(document.language)")
+        if let voice = naturalVoices.first(where: { $0.identifier == identifier }), !installed.contains(voice.identifier) { fetch(voice); return }
+        guard identifier == nil || matchingVoices.contains(where: { $0.identifier == identifier }) || naturalVoices.contains(where: { $0.identifier == identifier }) else { return }
+        use(identifier, language: document.language)
+    }
+    private func use(_ identifier: String?, language: String) {
+        preferences.set(identifier, forKey: "native.voice.\(language)")
+        guard language == document.language else { onChange?(); return }
         selectedVoice = chooseVoice()
         playbackError = nil
-        restartIfNeeded(); onChange?()
+        // A sample interrupted the reading. Choosing a voice ends the comparison, so go on.
+        let resume = resumesAfterChoice
+        if isPreviewing { toggle() }
+        if resume { start(at: cursor.restartOffset) } else { restartIfNeeded(); onChange?() }
     }
     func refreshVoices() {
-        let previous = selectedVoice?.identifier
-        matchingVoices = voices.filter { Self.voiceLanguage($0.language, matches: document.language) }
-        selectedVoice = chooseVoice()
-        if previous != selectedVoice?.identifier { restartIfNeeded() }
+        let previous = activeVoiceID
+        findVoices()
+        if previous != activeVoiceID { restartIfNeeded() }
         onChange?()
     }
+    private var activeVoiceID: String? { naturalVoice?.identifier ?? selectedVoice?.identifier }
+    private func findVoices() {
+        matchingVoices = voices.filter { Self.voiceLanguage($0.language, matches: document.language) }
+        naturalVoices = NaturalVoice.voices(for: document.language)
+        installed = Set(naturalVoices.filter(neural.isInstalled).map(\.identifier))
+        selectedVoice = chooseVoice()
+    }
+
+    // MARK: Voices to choose from
+    struct VoiceOption {
+        enum Kind { case automatic, natural, apple }
+        let identifier: String?
+        let name, detail: String
+        let kind: Kind
+        var isChosen = false, isReady = true, isDownloading = false, isPreviewing = false
+        var progress: Double?
+    }
+    var voiceOptions: [VoiceOption] {
+        let chosen = preferredVoiceID.flatMap { id in (naturalVoice?.identifier == id || matchingVoices.contains { $0.identifier == id }) ? id : nil }
+        var options = [VoiceOption(identifier: nil, name: "Automatic", detail: "The best voice you have, now \(activeVoiceName)", kind: .automatic, isChosen: chosen == nil)]
+        if chosen != nil { options[0] = VoiceOption(identifier: nil, name: "Automatic", detail: "The best voice you have", kind: .automatic) }
+        for voice in naturalVoices {
+            let ready = installed.contains(voice.identifier), loading = download?.voice.identifier == voice.identifier
+            options.append(VoiceOption(identifier: voice.identifier, name: voice.name, detail: ready ? voice.character : "\(voice.character) · \(size(of: voice))", kind: .natural,
+                                       isChosen: chosen == voice.identifier, isReady: ready, isDownloading: loading,
+                                       isPreviewing: isPreviewing && previewedVoiceID == voice.identifier, progress: loading ? download?.fraction : nil))
+        }
+        for voice in matchingVoices {
+            let region = Locale(identifier: voice.language).region.flatMap { Design.locale.localizedString(forRegionCode: $0.identifier) } ?? voice.language
+            let quality = voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : "Compact"
+            options.append(VoiceOption(identifier: voice.identifier, name: Self.shortName(voice), detail: "\(quality) · \(region)", kind: .apple,
+                                       isChosen: chosen == voice.identifier, isPreviewing: isPreviewing && previewedVoiceID == voice.identifier))
+        }
+        return options
+    }
+    private static func shortName(_ voice: AVSpeechSynthesisVoice) -> String {
+        voice.name.replacingOccurrences(of: #" \((Premium|Enhanced|Erweitert)\)$"#, with: "", options: .regularExpression)
+    }
+    /// Set when a natural voice exists for the language but none is installed.
+    var naturalVoiceOffer: (identifier: String, name: String, size: String)? {
+        guard installed.isEmpty, let voice = naturalVoices.first else { return nil }
+        return (voice.identifier, voice.name, size(of: voice))
+    }
+
+    private func size(of voice: NaturalVoice) -> String { "\(voice.downloadSize(timingInstalled: WordTimer.isInstalled)) MB" }
+
+    // MARK: Downloads
+    private func fetch(_ voice: NaturalVoice) {
+        if download?.voice.identifier == voice.identifier { return }
+        downloadTask?.cancel(); playbackError = nil; failedDownload = nil
+        download = Download(voice: voice, preparation: SpeechPreparation(stage: .voice))
+        let language = document.language
+        let report: @Sendable (SpeechPreparation) -> Void = { [weak self] preparation in
+            Task { @MainActor in
+                guard let self, self.download?.voice.identifier == voice.identifier else { return }
+                self.download?.preparation = preparation; self.onChange?()
+            }
+        }
+        downloadTask = Task { [weak self, neural] in
+            do {
+                try await neural.fetch(voice, progress: report)
+                guard !Task.isCancelled, let self else { return }
+                self.download = nil; self.findVoices(); self.use(voice.identifier, language: language)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.download = nil; self.failedDownload = voice
+                self.playbackError = Problem(summary: "\(voice.name) couldn’t be downloaded.", detail: error.localizedDescription)
+                self.onChange?()
+            }
+        }
+        onChange?()
+    }
+    func cancelDownload() { downloadTask?.cancel(); downloadTask = nil; download = nil; onChange?() }
+    func retry() {
+        playbackError = nil
+        if let voice = failedDownload { fetch(voice) } else { start(at: cursor.restartOffset) }
+    }
+
     private(set) var selectedVoice: AVSpeechSynthesisVoice?
     private func chooseVoice() -> AVSpeechSynthesisVoice? {
         let matches = matchingVoices
@@ -71,45 +171,47 @@ import AppKit
             ?? AVSpeechSynthesisVoice(language: document.language) ?? matches.first
     }
     override convenience init() { self.init(preferences: .standard) }
-    init(preferences: UserDefaults) {
-        self.preferences = preferences
+    init(preferences: UserDefaults, neural: NeuralReader = NeuralReader()) {
+        self.preferences = preferences; self.neural = neural
         let stored = preferences.float(forKey: "native.rate")
         rate = Self.snappedRate(stored >= 0.5 ? stored : 1)
         super.init(); synthesizer.delegate = self
-        matchingVoices = voices.filter { Self.voiceLanguage($0.language, matches: document.language) }
-        selectedVoice = chooseVoice()
-        pocket.onStatus = { [weak self] message in
-            guard let self else { return }
-            self.preparationStatus = message; self.isStarting = message != nil; self.onChange?()
+        findVoices()
+        neural.onWaiting = { [weak self] waiting in
+            guard let self, self.isStarting != waiting else { return }
+            self.isStarting = waiting; self.onChange?()
         }
-        pocket.onWord = { [weak self] range in
+        neural.onWord = { [weak self] range in
             guard let self, !self.isPreviewing else { return }
             guard let range else { self.onClearWord?(); return }
             let relative = NSRange(location: range.location - self.cursor.base, length: range.length)
             if let token = self.token, let accepted = self.cursor.accept(relative, session: token) { self.onWord?(accepted) }
-            self.onChange?()
         }
-        pocket.onSentence = { [weak self] range in self?.onSentence?(range) }
-        pocket.onFinish = { [weak self] in
+        neural.onSentence = { [weak self] range in self?.onSentence?(range) }
+        neural.onFinish = { [weak self] in
             guard let self else { return }
-            self.isStarting = false; self.preparationStatus = nil
+            self.isStarting = false
             if self.isPreviewing { self.isPreviewing = false; self.state = self.previewReturnState }
             else { self.state = .finished }
             self.onChange?()
         }
-        pocket.onError = { [weak self] in self?.failPlayback($0) }
+        neural.onError = { [weak self] error in
+            guard let self else { return }
+            self.failPlayback("\(self.activeVoiceName) stopped.", detail: error.localizedDescription)
+        }
     }
     func load(_ document: ReadingDocument, position: Int = 0) {
         stop(); self.document = document
-        matchingVoices = voices.filter { Self.voiceLanguage($0.language, matches: document.language) }
-        selectedVoice = chooseVoice()
+        findVoices()
         _ = cursor.begin(length: document.utf16Count, offset: document.wordStart(near: position)); cursor.invalidate()
         onChange?()
     }
+    /// Loads the voice people used last, so the first reading starts like the tenth.
     func warmLastVoice() {
-        let language = preferences.string(forKey: "native.lastPocketLanguage") ?? document.language
+        let language = preferences.string(forKey: "native.lastNaturalLanguage") ?? preferences.string(forKey: "native.lastPocketLanguage") ?? Locale.current.language.languageCode?.identifier ?? "en"
+        let ready = NaturalVoice.voices(for: language).filter(neural.isInstalled)
         let identifier = preferences.string(forKey: "native.voice.\(language)")
-        if let voice = PocketVoice.voices(for: language).first(where: { $0.identifier == identifier }) { pocket.warm(voice) }
+        if let voice = identifier == nil ? ready.first : ready.first(where: { $0.identifier == identifier }) { neural.warm(voice) }
     }
     func toggle() {
         if isPreviewing {
@@ -118,11 +220,11 @@ import AppKit
         }
         switch state {
         case .speaking:
-            if selectedPocketVoice != nil { pocket.pause(); state = .paused; onChange?(); return }
+            if naturalVoice != nil { neural.pause(); state = .paused; onChange?(); return }
             if synthesizer.pauseSpeaking(at: .immediate) { confirmedPlayback(); state = .paused; onChange?() }
         case .paused:
             if restartOnResume { start(at: cursor.restartOffset) }
-            else if selectedPocketVoice != nil { pocket.resume(); state = .speaking; onChange?() }
+            else if naturalVoice != nil { neural.resume(); state = .speaking; onChange?() }
             else if synthesizer.continueSpeaking() { state = .speaking; onChange?() }
         case .idle: start(at: cursor.restartOffset)
         case .finished: start(at: 0)
@@ -131,17 +233,18 @@ import AppKit
     func start(at offset: Int = 0) {
         guard !document.words.isEmpty else { return }
         guard canSpeak else {
-            playbackError = "No voice for this language. Choose Get more voices… above."; onChange?(); return
+            playbackError = Problem(summary: "No voice for this language yet.", detail: "Open Voices to download one."); onChange?(); return
         }
         invalidateUtterance()
-        isPreviewing = false
+        isPreviewing = false; resumesAfterChoice = false
         let position = document.wordStart(near: min(offset, max(0, document.utf16Count - 1)))
-        if let voice = selectedPocketVoice {
-            preferences.set(document.language, forKey: "native.lastPocketLanguage")
+        if let voice = naturalVoice {
+            preferences.set(document.language, forKey: "native.lastNaturalLanguage")
             token = cursor.begin(length: document.utf16Count, offset: position)
             state = .speaking; isStarting = true; restartOnResume = false; playbackError = nil
-            preparationStatus = "Preparing Pocket TTS…"; pocket.rate = rate
-            pocket.start(document: document, offset: position, voice: voice)
+            neural.rate = rate
+            showDestination(position)
+            neural.start(document: document, offset: position, voice: voice)
             onChange?(); return
         }
         let speech = AVSpeechUtterance(string: (document.text as NSString).substring(from: position))
@@ -150,14 +253,22 @@ import AppKit
         speech.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate))
         token = cursor.begin(length: document.utf16Count, offset: position)
         utterance = speech; restartOnResume = false; state = .speaking
+        showDestination(position)
         beginSpeaking(speech)
     }
-    func previewVoice() {
-        guard canSpeak else { return }
+    private func showDestination(_ position: Int) {
+        if let range = document.words.first(where: { $0.location >= position }) { onDestination?(range) }
+    }
+    /// Plays a short sample. The chosen voice and the reading position stay as they are.
+    func previewVoice(_ identifier: String? = nil) {
+        let natural = identifier == nil ? naturalVoice : naturalVoices.first { $0.identifier == identifier && installed.contains($0.identifier) }
+        let apple = identifier == nil ? selectedVoice : matchingVoices.first { $0.identifier == identifier }
+        guard natural != nil || apple != nil else { return }
         let returning = isPreviewing ? previewReturnState : state
         invalidateUtterance()
+        if returning == .speaking { resumesAfterChoice = true }
         previewReturnState = returning == .speaking ? .paused : returning
-        isPreviewing = true; restartOnResume = true
+        isPreviewing = true; restartOnResume = true; previewedVoiceID = identifier ?? natural?.identifier ?? apple?.identifier
         let samples = [
             "en": "Hello. This is the voice I will use to read your text.",
             "de": "Hallo. Mit dieser Stimme lese ich dir deinen Text vor.",
@@ -171,15 +282,15 @@ import AppKit
         let language = document.language
         let sample = document.sentences.first.map { (document.text as NSString).substring(with: $0) }
         let previewText = sample ?? samples[language] ?? activeVoiceName
-        if let voice = selectedPocketVoice {
+        if let voice = natural {
             let previewDocument = ReadingDocument(attributedText: NSAttributedString(string: previewText))
             state = .speaking; isStarting = true; playbackError = nil
-            preparationStatus = "Preparing Pocket TTS preview…"; pocket.rate = 1
-            pocket.start(document: previewDocument, offset: 0, voice: voice, preview: true)
+            neural.rate = 1
+            neural.start(document: previewDocument, offset: 0, voice: voice, preview: true)
             onChange?(); return
         }
         let speech = AVSpeechUtterance(string: previewText)
-        speech.voice = selectedVoice; speech.rate = AVSpeechUtteranceDefaultSpeechRate
+        speech.voice = apple; speech.rate = AVSpeechUtteranceDefaultSpeechRate
         utterance = speech; state = .speaking
         beginSpeaking(speech)
     }
@@ -188,41 +299,45 @@ import AppKit
         // engine so changing voices/rate cannot enqueue behind that cancellation.
         synthesizer.delegate = nil
         synthesizer = AVSpeechSynthesizer(); synthesizer.delegate = self
+        if EngineOutput.isSilenced { speech.volume = 0 }
         playbackError = nil; isStarting = true
         let work = DispatchWorkItem { [weak self, weak speech] in
             guard let self, let speech, self.utterance === speech, self.isStarting else { return }
-            self.failPlayback("\(speech.voice?.name ?? "This voice") could not start. Try another voice or finish its download in System Settings.")
+            self.failPlayback("\(speech.voice.map(Self.shortName) ?? "This voice") couldn’t start.", detail: "Try another voice, or finish its download in System Settings.")
         }
         startupWatchdog = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
         onChange?(); synthesizer.speak(speech)
     }
     private func confirmedPlayback() {
-        startupWatchdog?.cancel(); startupWatchdog = nil; isStarting = false
+        startupWatchdog?.cancel(); startupWatchdog = nil
+        if isStarting { isStarting = false; onChange?() }
     }
-    private func failPlayback(_ message: String) {
-        invalidateUtterance(); isPreviewing = false; state = .idle
-        playbackError = message; onChange?()
+    private func failPlayback(_ summary: String, detail: String) {
+        // Stay where the voice stopped: Retry continues there.
+        invalidateUtterance(); isPreviewing = false; restartOnResume = true; failedDownload = nil
+        state = .paused
+        playbackError = Problem(summary: summary, detail: detail); onChange?()
     }
     private func invalidateUtterance() {
         // Invalidate BEFORE stopping: cancelled/queued callbacks must not mutate a newer reading.
         startupWatchdog?.cancel(); startupWatchdog = nil; isStarting = false
         utterance = nil; token = nil; cursor.invalidate()
         synthesizer.stopSpeaking(at: .immediate)
-        pocket.stop(); preparationStatus = nil
+        neural.stop()
     }
-    func stop() { invalidateUtterance(); isPreviewing = false; playbackError = nil; state = .idle; restartOnResume = false; _ = cursor.begin(length: document.utf16Count, offset: 0); cursor.invalidate(); onChange?() }
+    func stop() { invalidateUtterance(); resumesAfterChoice = false; isPreviewing = false; playbackError = nil; state = .idle; restartOnResume = false; _ = cursor.begin(length: document.utf16Count, offset: 0); cursor.invalidate(); onChange?() }
     func setRate(_ value: Float) {
         guard value.isFinite else { return }
         rate = Self.snappedRate(value); preferences.set(rate, forKey: "native.rate")
-        if selectedPocketVoice != nil { pocket.rate = rate }
+        if naturalVoice != nil { neural.rate = rate }
         else { restartIfNeeded() }
         onChange?()
     }
     private func restartIfNeeded() {
         let position = cursor.restartOffset
-        if isPreviewing { previewVoice() }
-        else if state == .speaking { start(at: position) }
+        if isPreviewing { return }
+        if state == .speaking { start(at: position) }
         else if state == .paused { invalidateUtterance(); restartOnResume = true }
     }
     func seek(to offset: Int) {
@@ -233,8 +348,7 @@ import AppKit
             restartOnResume = true; state = .paused
             onChange?()
         }
-        // Show the destination immediately, even while a local model prepares its audio.
-        if let range = document.words.first(where: { $0.location == position }) { onWord?(range) }
+        if state != .speaking { showDestination(position) }
     }
     func skip(_ direction: Int) {
         let position = document.sentenceStart(from: cursor.restartOffset, direction: direction)
@@ -259,7 +373,7 @@ import AppKit
             controller.confirmedPlayback()
             if controller.isPreviewing { controller.onChange?(); return }
             guard let token = controller.token, let word = controller.cursor.accept(range, session: token) else { return }
-            controller.onWord?(word); controller.onChange?()
+            controller.onWord?(word)
         }
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -273,7 +387,7 @@ import AppKit
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         withCurrent(utterance) { controller in
-            controller.failPlayback("Playback was interrupted. Press Play to retry or choose another voice.")
+            controller.failPlayback("Playback was interrupted.", detail: "Press Retry to go on from the same word.")
         }
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
