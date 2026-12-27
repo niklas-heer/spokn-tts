@@ -97,13 +97,13 @@ import AppKit
     }
     @Test func aCopyFromTheMenuAfterEscapeStays() async throws {
         try await withBoard { board in
-            var sent = false
-            let task = Task { try await MacIntegration.copySelection(from: board) { sent = true; write("Selection", to: board) }?.string }
-            while !sent { await Task.yield() }
+            var looks = 0
+            let task = Task { try await MacIntegration.copySelection(from: board, userCopies: { looks += 1; return false }) { write("Selection", to: board) }?.string }
+            // The first look has found the selection. The user copies before the second one.
+            while looks == 0 { await Task.yield() }
             task.cancel()
-            try await Task.sleep(for: .milliseconds(35)); write("Menu", to: board)
+            write("Menu", to: board)
             _ = await task.result
-            // Either the cleanup was done before the copy, or it noticed it.
             #expect(board.string(forType: .string) == "Menu")
         }
     }
