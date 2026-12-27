@@ -73,7 +73,7 @@ import Foundation
         #expect(german("Wir nutzen das Add-on. Der Manager plant das Update.") == "Wir nutzen das Add-on. Der Männitscher plant das Apdeht.")
         #expect(german("Der On-Premise-Server auf orf.at braucht ein Update.") == "Der On-Premise-Sörver auf orf.at braucht ein Apdeht.")
         #expect(german("DI MI DO FR: Service geschlossen") == "DI MI DO Eff-Err: Sörvis geschlossen")
-        for text in ["Read the PDF of the report.", "Check the FAQ and API docs.", "THE NEW SERVER IS ONLINE", "JUST DO IT", "Please click the PDF to open it"] { #expect(german(text) == text) }
+        for text in ["Read the PDF of the report.", "Check the FAQ and API docs.", "THE NEW SERVER IS ONLINE", "JUST DO IT", "Please click the PDF to open it", "Do not update", "We need backup", "Please update it.", "(for updates)"] { #expect(german(text) == text) }
         #expect(german("\"Read the report\" steht im Update") == "\"Read the report\" steht im Apdeht")
     }
     @Test func endlessWordsCostNothing() {

@@ -289,7 +289,7 @@ nonisolated struct GermanRespelling: Sendable {
         func ends(_ gap: String) -> Bool { gap.contains("\"") || gap.contains(where: \.isWhitespace) && gap.contains { ".!?:;".contains($0) } }
         // The "on" in "Add-on" and the "at" in "orf.at" are parts of something else.
         func isEnglish(_ k: Int) -> Bool {
-            Self.english.contains(words[k]) && [gaps[k], gaps[k + 1]].allSatisfy { $0.isEmpty || $0.contains(where: \.isWhitespace) || $0.contains("\"") }
+            Self.english.contains(words[k]) && [k, k + 1].allSatisfy { $0 == 0 || $0 == words.count || gaps[$0].contains { $0.isWhitespace || $0 == "\"" } }
         }
         var k = index
         while k > 0, index - k < 3, !ends(gaps[k]) { k -= 1; if isEnglish(k) { return true } }
@@ -300,7 +300,7 @@ nonisolated struct GermanRespelling: Sendable {
     /// Little words no German sentence has. "Do." is a Thursday and "IS" an abbreviation.
     private static let english: Set<String> = {
         let clear = "the of and this that with for you your my our his their are from".split(separator: " ")
-        return Set(clear.flatMap { [String($0), $0.capitalized, $0.uppercased()] } + ["is", "to", "at", "by", "it", "on", "be", "we", "do"])
+        return Set(clear.flatMap { [String($0), $0.capitalized, $0.uppercased()] } + ["is", "to", "at", "by", "it", "It", "on", "be", "we", "We", "do", "not", "need"])
     }()
 
     private func spelledOut(_ word: String, after previous: String) -> String? {
