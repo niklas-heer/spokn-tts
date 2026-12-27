@@ -17,6 +17,8 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     /// The recognizer hears nothing in the first recordings.
     var unheard = 0
     var failing = false
+    /// The recognizer now hears every word this much later.
+    var lag: TimeInterval = 0
     /// This voice arrives but can't speak.
     var mute: String?
     var texts: [String] { lock.withLock { spokenTexts } }
@@ -62,7 +64,7 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
         guard let first = samples.first, Int(first) > unheard else { return [] }
         let names = lock.withLock { spelled[Int(first)] ?? [] }
         return names.prefix(samples.count / 100).enumerated().map {
-            WordAlignment.Heard(word: $0.element, start: Double($0.offset) / 10, end: Double($0.offset) / 10 + 0.09)
+            WordAlignment.Heard(word: $0.element, start: Double($0.offset) / 10 + lag, end: Double($0.offset) / 10 + lag + 0.09)
         }
     }
 }
@@ -327,6 +329,31 @@ final class FakeOutput: SpeechOutput {
         #expect(words == before)
         reader.resume()
         await eventually { words.count > before.count }
+        reader.stop()
+    }
+    @Test(arguments: [0.06, 0.6]) func betterWordTimesNeverPullTheMarkBackAndForth(lag: TimeInterval) async {
+        let source = FakeSource(), output = FakeOutput()
+        source.allowed = 9
+        let reader = NeuralReader(source: source, output: output)
+        var words: [NSRange?] = []
+        reader.onWord = { words.append($0) }
+        reader.start(document: document(), offset: 0, voice: voice)
+        await eventually { output.appended == 900 }
+        output.listen(0.28)
+        let marked = document().words[3], next = document().words[4]
+        await eventually { (words.last ?? nil) == marked }
+        source.lag = lag; source.allowed = .max
+        await eventually { reader.isSettled }
+        try? await Task.sleep(for: .milliseconds(60))
+        // A small correction leaves the mark where it is. A wrong mark goes away.
+        let mark = words.last ?? nil
+        #expect(lag < 0.5 ? mark == marked : mark == nil)
+        if lag < 0.5 {
+            output.listen(0.15)
+            await eventually { (words.last ?? nil) == next }
+            let places = words.compactMap { $0?.location }
+            #expect(places == places.sorted())
+        }
         reader.stop()
     }
     /// Random listening sessions: whatever the reader does, clips stay in order and the end is reached.

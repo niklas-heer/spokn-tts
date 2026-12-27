@@ -305,10 +305,18 @@ final class NeuralReader {
         while tape.count > 1, Double(tape[1].tape) <= heard { tape.removeFirst() }
         guard timing, output.consumed > 0, let place = tape.first else { return }
         let time = (Double(place.offset) + max(0, heard - Double(place.tape))) / place.clip.sampleRate + lead * Double(rate)
-        let current = place.clip.word(at: time)?.range
+        let current = settled(place.clip.word(at: time)?.range, in: place.clip, at: time)
         let anchor = current ?? NSRange(location: word.map { NSLocationInRange($0.location, place.clip.range) ? $0.location : place.clip.range.location } ?? place.clip.range.location, length: 1)
         if let next = document.sentence(containing: anchor), next != sentence { sentence = next; onSentence?(next) }
         if current != word { word = current; onWord?(current) }
+    }
+    /// Word times get better as a sentence grows, and the word already marked may turn out to start a
+    /// little later. The mark waits there for the voice: stepping back and forth would pull the eye along.
+    private func settled(_ found: NSRange?, in clip: SpeechClip, at time: TimeInterval) -> NSRange? {
+        guard let word, NSLocationInRange(word.location, clip.range), (found?.location ?? -1) < word.location,
+              let start = clip.words.first(where: { $0.range.location >= word.location })?.start,
+              start > time, start - time < 0.5 else { return found }
+        return word
     }
     private func watchBuffer(_ document: ReadingDocument) {
         let queued = Double(output.appended - output.consumed) / (tape.last?.clip.sampleRate ?? 1)
