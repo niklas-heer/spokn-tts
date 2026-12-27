@@ -557,6 +557,17 @@ nonisolated extension SystemRandomNumberGenerator { static func seeded(_ seed: I
         }
         #expect(ClauseSplitter.split(endless).joined() == endless)
     }
+    @Test func aCharacterTheModelCannotHoldIsLeftOut() {
+        let tower = "a" + String(repeating: "\u{301}", count: 200)
+        #expect(ClauseSplitter.split("Vorher " + tower + " nachher") == ["Vorher", "nachher"] || ClauseSplitter.split("Vorher " + tower + " nachher") == ["Vorher " + "nachher"])
+        #expect(ClauseSplitter.split(tower).isEmpty)
+    }
+    @Test func datesAndTitlesStayInOnePiece() {
+        for text in ["Wir reisen gemeinsam mit unseren Freunden und der ganzen Familie am siebenundzwanzigsten Dezember in ein kleines Dorf in den bayerischen Alpen und kommen erst im Frühling zurück.",
+                     "Die meisten aus unserer Gruppe kommen schon seit vielen Jahren mit der 14. Generation von Rechnern gut zurecht und wollen auch in Zukunft keine neuen kaufen müssen."] {
+            #expect(ClauseSplitter.split(text).allSatisfy { !$0.hasSuffix("siebenundzwanzigsten") && !$0.hasSuffix("14.") })
+        }
+    }
     @Test func numbersAndNamesStayInOnePiece() {
         let number = "eins\u{A0}Komma\u{A0}sieben\u{A0}fünf"
         for padding in 0..<60 {

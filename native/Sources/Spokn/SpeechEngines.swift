@@ -229,13 +229,15 @@ nonisolated enum ClauseSplitter {
             var from = first
             while !fits(text[from..<end]) {
                 var to = text.index(from, offsetBy: longest, limitedBy: end) ?? end
-                while !fits(text[from..<to]) { to = text.index(before: to) }
+                while to > from, !fits(text[from..<to]) { to = text.index(before: to) }
+                // One character with more accents than the model can see.
+                guard to > from else { from = text.index(after: from); continue }
                 // Things that belong together, but don't fit: "eins Komma zwei drei …"
                 if let gap = text[from..<to].lastIndex(where: \.isWhitespace), gap > from { to = gap }
                 parts.append(Part(range: from..<to, cut: .word)); from = to
                 if from < end, text[from].isWhitespace { from = text.index(after: from) }
             }
-            parts.append(Part(range: from..<end, cut: cut(after: text[from..<end], before: next.map { text[$0...] })))
+            if from < end { parts.append(Part(range: from..<end, cut: cut(after: text[from..<end], before: next.map { text[$0...] }))) }
             start = end
         }
         return parts
@@ -245,13 +247,14 @@ nonisolated enum ClauseSplitter {
     private static let conjunctions: Set<Substring> = ["und", "oder", "aber", "denn", "sondern", "weil", "dass", "wenn", "and", "or", "but", "because", "that", "when", "which", "et", "ou", "mais", "que", "y", "o", "pero", "e", "ma", "che", "mas"]
     private static func cut(after word: Substring, before rest: Substring?) -> Cut {
         guard let next = rest?.first else { return .sentence }
-        let end = word.last { !["\"", "'", ")", "]", "”", "“", "’", "»", "«"].contains($0) }
-        switch end {
+        let closers: Set<Character> = ["\"", "'", ")", "]", "”", "“", "’", "»", "«"]
+        let bare = word.prefix(through: word.lastIndex { !closers.contains($0) } ?? word.index(before: word.endIndex))
+        switch bare.last {
         case "!", "?", "…": return .sentence
         case ".":
             // "Dr. Müller", "J. Smith" and "5. mal" go on.
-            let name = word.dropLast().drop { !$0.isLetter && !$0.isNumber }
-            return next.isLowercase || name.count == 1 || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
+            let name = bare.dropLast().drop { !$0.isLetter && !$0.isNumber }
+            return next.isLowercase || name.count == 1 || name.count == 2 && name.allSatisfy(\.isNumber) || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
         case ",", ";", ":", "–", "—": return .clause
         case "-" where word.count == 1: return .clause
         default: break
@@ -259,7 +262,10 @@ nonisolated enum ClauseSplitter {
         if word.last == ")" { return .clause }
         // "1 000 000"
         if word.last?.isNumber == true, next.isNumber { return .never }
-        return conjunctions.contains(rest!.prefix { $0.isLetter }) ? .phrase : .word
+        let following = rest!.prefix { $0.isLetter }
+        // "am siebenundzwanzigsten Dezember"
+        if SpokenText.months.contains(String(following)) { return .never }
+        return conjunctions.contains(following) ? .phrase : .word
     }
 }
 

@@ -112,7 +112,13 @@ import Foundation
     ]
     static let wrapped: [Example] = [
         .init("en", "The infor-\nmation is well-\nknown and forty-\ntwo", "The information is well-known and forty-two"),
+        .init("en", "He works part-\ntime for low-\nincome families of his brother-\nin-law", "He works part-time for low-income families of his brother-in-law"),
+        .init("en", "Walk in-\nto the pho-\nto studio, the act-\nor and the govern-\nment's plan-\net", "Walk into the photo studio, the actor and the government's planet"),
+        .init("de", "Die Werk-\nstatt, das Kon-\nto und die Frau-\nen", "Die Werkstatt, das Konto und die Frauen"),
+        .init("de", "Die Kranken-\u{A0}\nversicherung", "Die Krankenversicherung"),
+        .init("de", "Die Lottozahl ist die 7. RTL zeigt es. Der 1. FC spielt.", "Die Lottozahl ist die 7. RTL zeigt es. Der erste FC spielt."),
         .init("fr", "La possi-\nbilité existe, dit-\nil", "La possibilité existe, dit-il"),
+        .init("fr", "L’infor-\nmation", "L’information"),
         .init("nl", "De ver-\nzekering", "De verzekering")
     ]
     @Test func aWordOnTwoLinesKeepsItsPlace() {

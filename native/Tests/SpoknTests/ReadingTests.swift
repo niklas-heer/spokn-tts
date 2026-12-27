@@ -402,7 +402,13 @@ import AppKit
         ["Er zahlt 3.500 Euro. ", "Das waren 27. ", "Danach kam nichts."],
         ["Die Kranken-\nversicherung zahlt nicht. ", "Die Pflege\u{AD}\nversicherung auch nicht."],
         ["See Fig. 3 and No. 5. ", "He read J. R. R. Tolkien at home."],
-        ["The letter was from Vitamin C. ", "It helps."]
+        ["The letter was from Vitamin C. ", "It helps."],
+        ["We use vitamin C.\n", "Vitamin D is important too."],
+        ["Take Vitamin C. ", "Doctors recommend it daily."],
+        ["I live on Main St. ", "Yesterday it rained."],
+        ["Er arbeitet für die Firma X. ", "Morgen ist Feiertag."],
+        ["Die Nord-\nSüd-Strecke ist lang. ", "Das weiß jeder."],
+        ["Walk in-\nto the pho-\nto studio today. ", "It is open."]
     ]) func sentencesEndWhereTheVoiceEndsThem(sentences: [String]) {
         let document = document(sentences.joined())
         #expect(document.sentences.map { (document.text as NSString).substring(with: $0) } == sentences)
@@ -414,6 +420,18 @@ import AppKit
         let words = document.words.map { (document.text as NSString).substring(with: $0) }
         #expect(words.prefix(3) == ["Die", "Kranken-\nversicherung", "zahlt"])
         #expect(words.contains("Pflege\u{AD}\nversicherung") && words.contains("Vor") && words.contains("und"))
+    }
+    @Test func wordsCutByALineBreakAreOnePlaceInEveryLanguage() {
+        for (text, word) in [("De ver-\nzekering is niet duur en de andere mensen wonen in de stad.", "ver-\nzekering"), ("Ich habe eine Kranken-\u{A0}\nversicherung für alle Fälle.", "Kranken-\u{A0}\nversicherung")] {
+            let document = document(text), words = document.words.map { (text as NSString).substring(with: $0) }
+            #expect(words.contains(word), "\(document.language) \(words)")
+        }
+    }
+    /// Whatever stands between the words, a longer text may only take longer in proportion.
+    @Test(arguments: ["Hallo.\u{A0}", "Das\u{A0}ist\u{A0}ein\u{A0}kurzer\u{A0}Satz.\u{A0}", "Satz.Satz.", "ab-\n", "Hallo. "]) func longTextsStayFast(piece: String) {
+        let clock = ContinuousClock(), short = String(repeating: piece, count: 400), long = String(repeating: piece, count: 1_600)
+        let first = clock.measure { _ = document(short) }, second = clock.measure { _ = document(long) }
+        #expect(second < max(first, .milliseconds(20)) * 9, "\(first) → \(second)")
     }
     @Test func longSentencesAreNotCutInsideADate() {
         for padding in 230...262 {
