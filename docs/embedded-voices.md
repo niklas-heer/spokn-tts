@@ -40,14 +40,39 @@ Models live in `~/Library/Application Support/Spokn/Models`. After the download 
 
 ## From text to sound
 
-1. **What to say.** `SpokenText` writes out shortcuts, units, versions, numbers and symbols for the voice and keeps a map back to the displayed characters. The text on screen never changes.
-2. **Whole sentences.** `SpeechPlan` cuts the text at sentence ends, at most 260 characters at a time. Cutting earlier would make a comma sound like a full stop.
+1. **What to say.** `SpokenText` writes out shortcuts, units, versions, numbers and symbols for the voice and keeps a map back to the displayed characters. It also joins words that a line break cut in two. The text on screen never changes.
+2. **Whole sentences.** `SpeechPlan` cuts the text at sentence ends, at most 260 characters at a time. Cutting earlier would make a comma sound like a full stop. A border never falls inside something the voice reads as one, such as "27. Dezember", "z. B." or "Johann S. Bach". The sentence mark follows the same borders.
 3. **Sound first.** `NeuralReader` hands the first piece of audio to the output as soon as the engine delivers it. Generation runs ahead for up to 90 seconds of listening.
 4. **Nothing twice.** Finished speech stays in memory, up to 96 MB, so a jump back or a pause costs nothing. A jump to a part that isn't spoken yet starts there and fills the gap later.
 5. **Word times.** The recognizer listens to the audio, also while a sentence is still growing, and `WordAlignment` matches what it heard with what was said. A word it missed keeps the sentence mark. Spokn doesn't guess times from the length of the text, and a jump to a place without a time speaks from there again.
 6. **The clock.** `EngineOutput` counts the samples that left the buffer and subtracts the delay of the speed unit and the audio device. The marker therefore follows what you hear, also over Bluetooth.
 
 Speech nobody can recognize is made again once, but only before it's played. If the voice falls behind, playback waits once until 0.8 seconds are ready instead of stuttering. If you choose another output device, playback goes on there. If the headphones disappear or the Mac goes to sleep, Spokn pauses.
+
+## German words in Supertonic
+
+Supertonic reads letters. It has no dictionary and no phonemes, so it can't be told how a word sounds. Common German words come out right. Loanwords often don't: it says "beige" with a hard "g", and "Code" ends in an extra "e".
+
+Three steps in `SupertonicText.swift` and `SpeechEngines.swift` work around that. They only change what the engine gets. The screen, the marks and the word timer keep the original text.
+
+1. **Characters.** The model has no token for some characters, for example „ and ẞ. Spokn replaces them with ones it knows.
+2. **Respelling.** `GermanRespelling` writes a word the way it sounds: "besch", "Kohd". Abbreviations get the names of their letters: "PDF" becomes "Peh-Deh-Eff". This applies to German only.
+3. **Breaths.** The model sees 128 characters at a time. `ClauseSplitter` cuts longer sentences into pieces of similar length, at punctuation where it can, and never inside a number or a name.
+
+### Add a word
+
+Add a row to the table in `GermanRespelling`, for example `*Trainer* = Tränner`. A `*` allows more letters on that side, so this row also covers "Fußballtrainer" and "Trainerbank". Leave it out if the word hides in others: "Burger" is part of "Hamburger", "Etage" of "Anreisetage". The tests list more of these traps.
+
+Many spellings that look right sound worse, so compare before you add one. We did it like this:
+
+- Put the word into three sentences: one where it is at home, one neutral one, and one that ends with it.
+- Let three voices (Nora, Lina and Emil) say each sentence three times, with the original and with each new spelling. The model speaks a little differently every time.
+- Let a phoneme recognizer write down what it hears. We used `facebook/wav2vec2-lv-60-espeak-cv-ft` and compared the sounds with the ones in a dictionary.
+- Keep the spelling only if it is clearly closer to the dictionary, and listen to it.
+
+In December 2026 this gave the 188 rows of the table. We made 27 recordings of nearly every word before and after. The recognizer heard a clearly wrong word in 56 % of them before and in 7 % after. For abbreviations it was 57 % before and 13 % after, with 6 to 27 recordings each. "Clearly wrong" means that more than about a fifth of the sounds were off. A person hasn't listened to every row yet, so trust your ear if one sounds odd.
+
+Some words we couldn't improve this way. "joggen", "Jeep", "Häuschen" and "Bug" are still wrong. "Service" and "Server" keep an "e" where Germans say "ö". "Montage" stays as it is, because the word also means Mondays.
 
 ## Measured
 
