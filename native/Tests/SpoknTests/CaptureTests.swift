@@ -107,6 +107,20 @@ import AppKit
         }
     }
 
+    @Test func whatArrivesLongAfterEscapeIsNotOurs() async throws {
+        try await withBoard { board in
+            var sent = false
+            // This app ignores Copy.
+            let task = Task { try await MacIntegration.copySelection(from: board) { sent = true }?.string }
+            while !sent { await Task.yield() }
+            task.cancel()
+            try await Task.sleep(for: .milliseconds(500)); write("Menu", to: board)
+            _ = await task.result
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(board.string(forType: .string) == "Menu")
+        }
+    }
+
     // MARK: Only the newest request arrives
     private final class Inbox { var texts: [String] = []; var failures = 0 }
     private func integration() -> (MacIntegration, Inbox) {

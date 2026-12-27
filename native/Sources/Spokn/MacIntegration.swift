@@ -194,9 +194,13 @@ final class MacIntegration {
             }
         }
         sendCopy()
+        let sent = ContinuousClock.now
         for _ in 0..<40 {
             await uninterruptedSleep(25)
             userCopied = userCopied || userCopies()
+            // Apps answer Copy within a few hundredths of a second, and nobody can press Escape and
+            // copy something else that fast. What arrives later after Escape may well be the user's.
+            if Task.isCancelled, ContinuousClock.now - sent > .milliseconds(300) { break }
             guard board.changeCount != before else { continue }
             let changed = board.changeCount
             // Copy may publish multiple formats in successive writes.
