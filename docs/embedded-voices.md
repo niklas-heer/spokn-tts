@@ -11,11 +11,28 @@ Spokn's natural voices run inside the app through Core ML and [FluidAudio 0.18.8
 | Also available for | German, French, Spanish, Italian, Portuguese | English |
 | How it speaks | streams 80 ms at a time | a clause at a time, many times faster than real time |
 | Download | about 450 MB per language (French about 720 MB) | about 210 MB for all languages |
-| Licence of the weights | CC BY 4.0 | BigScience Open RAIL-M, with use restrictions |
+| Licence of the weights | CC BY 4.0 | BigScience Open RAIL-M, with use restrictions (no impersonation or harassment, and published recordings must say that a machine speaks) |
 
 Both share one [Parakeet v3](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) model that times the words, about 470 MB. Supertonic knows 31 languages. Spokn offers the 24 that Parakeet also understands, because a voice without word marks would break the promise of the panel.
 
+In English, Pocket offers Alba, Jane and Michael. Kyutai publishes more voices, but the recordings behind some of them, Cosette for example, don't allow commercial use. Spokn leaves those out, and somebody who had chosen one gets the automatic voice.
+
 Supertone publishes its voices as F1 to M5 with a description. Spokn gives them names: Nora is F3, Lina F5, Ada F1, Emil M4, Theo M5 and Jonas M3.
+
+### Why these engines
+
+In December 2026 we compared Pocket, Supertonic 3, Kokoro v3, Phonon and Apple's Premium voices on ten sentences, a story and a technical text per language. A speech recognizer counted misread characters, and three programs (UTMOS, NISQA, DNSMOS) predicted how a listener would rate the sound from 1 to 5.
+
+| | Misread characters | UTMOS | Computing time per second of speech |
+| --- | --- | --- | --- |
+| German, Supertonic F3 | 0.4 % | 4.04 | 0.013 s |
+| German, Pocket Jürgen | 1.2 % | 3.22 | 0.27 s |
+| German, Apple Anna Premium | 0.5 % | 3.21 | |
+| English, Pocket Alba | 0.2 % | 4.38 | 0.26 s |
+| English, Supertonic F3 | 0 % | 4.48 | 0.013 s |
+| English, Apple Jamie Premium | 0.2 % | 3.69 | |
+
+The leading English voices are too close to rank. Alba stays first because listeners have rated the Pocket family well in a published test. No program replaces an ear, and none of these was trained for German, so treat the numbers as a hint.
 
 Models live in `~/Library/Application Support/Spokn/Models`. After the download they work offline. Delete the folder to free the space.
 
@@ -25,23 +42,29 @@ Models live in `~/Library/Application Support/Spokn/Models`. After the download 
 2. **Whole sentences.** `SpeechPlan` cuts the text at sentence ends, at most 260 characters at a time. Cutting earlier would make a comma sound like a full stop.
 3. **Sound first.** `NeuralReader` hands the first piece of audio to the output as soon as the engine delivers it. Generation runs ahead for up to 90 seconds of listening.
 4. **Nothing twice.** Finished speech stays in memory, up to 96 MB, so a jump back or a pause costs nothing. A jump to a part that isn't spoken yet starts there and fills the gap later.
-5. **Word times.** The recognizer listens to the audio, also while a sentence is still growing, and `WordAlignment` matches what it heard with what was said. A word it missed keeps the sentence mark. Spokn doesn't guess times from the length of the text.
+5. **Word times.** The recognizer listens to the audio, also while a sentence is still growing, and `WordAlignment` matches what it heard with what was said. A word it missed keeps the sentence mark. Spokn doesn't guess times from the length of the text, and a jump to a place without a time speaks from there again.
 6. **The clock.** `EngineOutput` counts the samples that left the buffer and subtracts the delay of the speed unit and the audio device. The marker therefore follows what you hear, also over Bluetooth.
 
-Speech nobody can recognize is made again once, but only before it's played. If the output device changes, playback goes on there. When the Mac goes to sleep, Spokn pauses.
+Speech nobody can recognize is made again once, but only before it's played. If the voice falls behind, playback waits once until 0.8 seconds are ready instead of stuttering. If you choose another output device, playback goes on there. If the headphones disappear or the Mac goes to sleep, Spokn pauses.
 
 ## Measured
 
 December 27, 2026, on an M2 Pro with macOS 27.2, optimized build, output muted. "Before" is Spokn 0.4.0 with FluidAudio 0.15.7 and Pocket voices.
 
+The first sound is the moment the first sample leaves Spokn's buffer. The audio device adds a few milliseconds, Bluetooth headphones more.
+
 | From the request to the first sound | Before | Now |
 | --- | --- | --- |
-| English, warm voice, new text | 5.9 s | 0.06 s |
-| German, warm voice, new text | 4.9 to 5.2 s | 0.09 s |
-| Jump to a word that isn't spoken yet, English | 4.1 s | 0.05 s |
-| Jump to a word that was spoken already | 4.1 to 4.6 s | 0.01 to 0.02 s |
+| English, new text | 5.9 s | 0.05 s |
+| German, new text | 4.9 to 5.2 s | 0.07 s |
+| English, right after launching Spokn | 11.2 s | 1.1 s |
+| German, right after launching Spokn | 9.7 s | 0.3 s |
+| Jump to a word that isn't spoken yet | 4.1 to 4.6 s | 0.01 to 0.07 s |
+| Jump to a word that was spoken already | 4.1 to 4.6 s | 0.01 s |
 
-At double speed from a standing start neither language ran out of audio. The very first use of a voice takes longer, because macOS compiles the model for the Mac. Spokn does that at the end of the download, and it loads the last voice in the background when it launches, which takes about 4 seconds.
+The first word was marked after 0.39 s in English and 0.15 s in German. A word can only be marked once the recognizer has heard it, so until then the panel outlines the word where reading starts.
+
+At double speed from a standing start neither language ran out of audio. The very first use of a voice takes longer, because macOS compiles the models for the Mac. Spokn does that at the end of the download. After an update of macOS it can happen once more; the voice speaks at once and the word marks follow some seconds later. At launch Spokn loads the last voice in the background.
 
 `mise run test-voices` repeats these measurements. They are single runs on one Mac, not a guarantee.
 
