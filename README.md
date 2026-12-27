@@ -22,7 +22,7 @@ Built entirely with **Swift 6 and AppKit**: `NSPanel`, TextKit, Natural Language
 - **One shortcut, anywhere.** ⌘⇧S captures the selection from the frontmost app, preserving paragraphs, lists, emphasis, and links, then restores your clipboard.
 - **Starts at once.** The voice speaks about a tenth of a second after you ask for it, and jumping to another word takes no longer.
 - **Guides your eyes.** The marker follows the audio you hear, at every speed. The line being read stays in the middle of the page. Scroll away and the page stays where you put it; **Follow** takes you back.
-- **Natural voices, on your Mac.** Voices for 24 languages download once and then work offline. Apple voices remain available.
+- **Natural voices, on your Mac.** Voices for 24 languages download once and then work offline. If you prefer not to download anything, an Apple voice reads.
 - **Looks like the original.** Fonts, colours, code, tables, quotes and pictures survive the copy. Colours move only as far as they must to stay readable in light and dark. Markdown is laid out too.
 - **Says what you see.** Shortcuts, units, versions and numbers are spoken in full, while the text on screen stays untouched.
 - **Quiet by design.** One row of controls that never moves the text. Reduce Motion, Increase Contrast and VoiceOver are respected.

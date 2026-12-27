@@ -63,18 +63,18 @@ Spokn also uses the model's own speed for German. FluidAudio speaks 5 % faster b
 
 ### Add a word
 
-Add a row to the table in `GermanRespelling`, for example `*Trainer* = Tränner`. A `*` allows more letters on that side, so this row also covers "Fußballtrainer" and "Trainerbank". Leave it out if the word hides in others: "Burger" is part of "Hamburger", "Etage" of "Anreisetage". The tests list more of these traps.
+Add a row to the table in `GermanRespelling`, for example `*Trainer* = Träner`. A `*` allows more letters on that side, so this row also covers "Fußballtrainer" and "Trainerbank". Leave it out if the word hides in others: "Burger" is part of "Hamburger", "Etage" of "Anreisetage". The tests list more of these traps.
 
-Many spellings that look right sound worse, so compare before you add one. We did it like this:
+Many spellings that look right sound worse, so compare before you add one. We let two judges decide, because each has a weakness:
 
-- Put the word into three sentences: one where it is at home, one neutral one, and one that ends with it.
-- Let three voices (Nora, Lina and Emil) say each sentence three times, with the original and with each new spelling. The model speaks a little differently every time.
-- Let a phoneme recognizer write down what it hears. We used `facebook/wav2vec2-lv-60-espeak-cv-ft` and compared the sounds with the ones in a dictionary.
-- Keep the spelling only if it is clearly closer to the dictionary, and listen to it.
+- A phoneme recognizer (`facebook/wav2vec2-lv-60-espeak-cv-ft`) writes down the sounds. We compare them with the ones in a dictionary. It doesn't notice when a word sounds stilted.
+- A speech recognizer (Parakeet, the one that times the words) writes down the word. It forgives a wrong sound if it can guess what was meant, and it writes "Besch" when somebody says "beige" correctly.
 
-In December 2026 this gave the 188 rows of the table. We made 27 recordings of nearly every word before and after. The recognizer heard a clearly wrong word in 56 % of them before and in 7 % after. For abbreviations it was 57 % before and 13 % after, with 6 to 27 recordings each. "Clearly wrong" means that more than about a fifth of the sounds were off. A person hasn't listened to every row yet, so trust your ear if one sounds odd.
+Put the word into two sentences, let two voices say each of them twice or more, and do that for the original and for every new spelling. The model speaks a little differently every time. Keep the spelling that is closest to the dictionary and still understood. If the original was fine, leave it alone. Then listen to it.
 
-Some words we couldn't improve this way. "joggen", "Jeep", "Häuschen" and "Bug" are still wrong. "Service" and "Server" keep an "e" where Germans say "ö". "Montage" stays as it is, because the word also means Mondays.
+In December 2026 we made eight recordings of each word before and after. The phoneme recognizer heard a clearly wrong word in 54 % of them before and in 9 % after. The speech recognizer understood 63 % before and 68 % after. "Clearly wrong" means that more than about a fifth of the sounds were off. A person hasn't listened to every row yet, so trust your ear if one sounds odd.
+
+Some words are still not right: "Jeep", "Häuschen", "Bug" and "Pager" stay as they are, and "Genre", "Teint" and "Rendezvous" are only better than before. "Montage" stays because the word also means Mondays. English inside a German text isn't respelled: a word next to "the", "of" or "this" keeps its letters.
 
 ## Measured
 
