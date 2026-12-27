@@ -136,10 +136,12 @@ import AppKit
     // MARK: Downloads
     private func fetch(_ voice: NaturalVoice) {
         if download?.voice.identifier == voice.identifier { download?.isWanted = true; return }
+        // A sample interrupted the reading. It goes on with the voice that is here.
+        if resumesAfterChoice { start(at: cursor.restartOffset) }
         downloadTask?.cancel(); playbackError = nil; failedDownload = nil
         let next = Download(voice: voice, preparation: SpeechPreparation(stage: .voice)), id = next.id
         download = next
-        let language = document.language
+        let language = voice.language
         let report: @Sendable (SpeechPreparation) -> Void = { [weak self] preparation in
             Task { @MainActor in
                 guard let self, self.download?.id == id else { return }
@@ -154,7 +156,11 @@ import AppKit
                 if download.isWanted { self.findVoices(); self.use(voice.identifier, language: language) } else { self.refreshVoices() }
             } catch {
                 guard !Task.isCancelled, let self, self.download?.id == id else { return }
-                self.download = nil; self.failedDownload = voice
+                let isWanted = self.download?.isWanted == true
+                self.download = nil
+                // Nobody waits for this voice anymore.
+                guard isWanted, language == self.document.language else { self.onChange?(); return }
+                self.failedDownload = voice
                 self.playbackError = Problem(summary: "\(voice.name) couldn’t be downloaded.", detail: error.localizedDescription)
                 self.onChange?()
             }
@@ -192,7 +198,10 @@ import AppKit
             let relative = NSRange(location: range.location - self.cursor.base, length: range.length)
             if let token = self.token, let accepted = self.cursor.accept(relative, session: token) { self.onWord?(accepted) }
         }
-        neural.onSentence = { [weak self] range in self?.onSentence?(range) }
+        neural.onSentence = { [weak self] range in
+            guard let self, !self.isPreviewing else { return }
+            self.cursor.reach(range.location); self.onSentence?(range)
+        }
         neural.onFinish = { [weak self] in
             guard let self else { return }
             self.isStarting = false
@@ -222,6 +231,7 @@ import AppKit
     }
     /// The Mac goes to sleep or the headphones are gone: whatever plays or is about to, stands still.
     func pauseForSystem() {
+        resumesAfterChoice = false
         guard state == .speaking else { return }
         toggle()
         // An Apple voice that hasn't started can't be paused. It starts again from here.
@@ -230,7 +240,7 @@ import AppKit
     }
     func toggle() {
         if isPreviewing {
-            invalidateUtterance(); isPreviewing = false; state = previewReturnState
+            invalidateUtterance(); isPreviewing = false; resumesAfterChoice = false; state = previewReturnState
             onChange?(); return
         }
         switch state {
@@ -364,7 +374,7 @@ import AppKit
         if state == .speaking { start(at: position) }
         else {
             invalidateUtterance(); _ = cursor.begin(length: document.utf16Count, offset: position); cursor.invalidate()
-            restartOnResume = true; state = .paused
+            restartOnResume = true; resumesAfterChoice = false; state = .paused
             onChange?()
         }
         if state != .speaking { showDestination(position) }

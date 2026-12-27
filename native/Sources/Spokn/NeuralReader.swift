@@ -81,18 +81,19 @@ final class NeuralReader {
         warmup = Task { [weak self] in
             try? await source.prepare(voice, timing: true) { _ in }
             // A real reading warms the models up just as well, and must not wait for this.
-            await Self.rehearse(voice, with: source) { self?.loop == nil }
+            try? await Self.rehearse(voice, with: source) { self?.loop == nil }
             self?.warmup = nil
         }
     }
     /// The first run makes macOS compile the models for this Mac, which takes seconds.
     /// Say something short and something long to nobody, before anyone listens.
-    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource, whileTrue goesOn: () -> Bool = { true }) async {
+    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource, whileTrue goesOn: () -> Bool = { true }) async throws {
         for text in ["Hello there.", "This is a longer sentence that takes the voice about as long to say as most sentences in an article do."] {
             var audio: [Float] = []
-            guard goesOn(), let speech = try? await source.speak(text, voice: voice) else { return }
-            do { for try await piece in speech { guard goesOn() else { return }; audio += piece } } catch { return }
-            _ = try? await source.words(in: audio, sampleRate: source.sampleRate(of: voice))
+            guard goesOn() else { return }
+            for try await piece in try await source.speak(text, voice: voice) { guard goesOn() else { return }; audio += piece }
+            if audio.isEmpty { throw MacIntegration.CaptureError(message: "The voice stayed silent.") }
+            _ = try await source.words(in: audio, sampleRate: source.sampleRate(of: voice))
         }
     }
     func isInstalled(_ voice: NaturalVoice) -> Bool { source.isInstalled(voice) }
@@ -100,7 +101,8 @@ final class NeuralReader {
     func fetch(_ voice: NaturalVoice, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
         try await source.prepare(voice, timing: true, progress: progress)
         progress(SpeechPreparation(stage: .loading))
-        await Self.rehearse(voice, with: source)
+        // Only a voice that has spoken may replace one that works.
+        try await Self.rehearse(voice, with: source)
         try Task.checkCancellation()
     }
     func start(document: ReadingDocument, offset: Int, voice: NaturalVoice, preview: Bool = false) {
@@ -118,12 +120,13 @@ final class NeuralReader {
         do {
             try output.open(sampleRate: source.sampleRate(of: voice))
             output.rate = rate
-            if !refilling { try output.play() }
+            if refilling { try output.hold() } else { try output.play() }
         } catch { fail(error); return }
         // Finished speech plays right away, whatever the models are busy with.
+        let identity = session
         fill()
         watchBuffer(document)
-        let identity = session
+        guard session == identity else { return }
         loop = Task { [weak self] in
             await self?.run(identity)
             if self?.session == identity { self?.loop = nil }
@@ -132,8 +135,7 @@ final class NeuralReader {
     func pause() { paused = true; output.pause() }
     func resume() {
         paused = false
-        if refilling { return }
-        do { try output.play() } catch { fail(error) }
+        do { if refilling { try output.hold() } else { try output.play() } } catch { fail(error) }
     }
     func stop() { halt(); cancelGeneration(); output.pause() }
 
@@ -315,7 +317,8 @@ final class NeuralReader {
             underruns += output.gaps - knownGaps
             if queued < reserve / 2 {
                 refilling = true; needed = reserve * Double(max(1, rate)); audible = false; silentUntil = output.consumed
-                output.pause(); onWaiting?(true)
+                do { try output.hold() } catch { fail(error); return }
+                onWaiting?(true)
             }
         }
         knownGaps = output.gaps

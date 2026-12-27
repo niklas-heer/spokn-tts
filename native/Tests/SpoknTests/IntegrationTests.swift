@@ -100,7 +100,6 @@ import AppKit
         #expect(speech.naturalVoice?.key == "alba", "Automatic takes the best voice that is here")
         #expect(speech.naturalVoiceOffer == nil)
         speech.start()
-        func eventually(_ condition: () -> Bool) async { for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }; #expect(condition()) }
         // Cancelled: nothing changes.
         source.holdsDownloads = true
         speech.selectVoice("pocket.en.jane")
@@ -143,6 +142,76 @@ import AppKit
         output.onDeviceLost?()
         #expect(speech.state == .paused)
         speech.stop()
+    }
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(condition())
+    }
+    /// A reading in progress while Jane is on her way.
+    private func withDownload(_ body: @MainActor (SpeechController, FakeSource, FakeOutput) async throws -> Void) async throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), output = FakeOutput(); source.missing = ["jane"]
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        defer { speech.stop() }
+        speech.start(); source.holdsDownloads = true
+        speech.selectVoice("pocket.en.jane")
+        await eventually { speech.download?.fraction == 0.5 }
+        try await body(speech, source, output)
+    }
+    @Test func aVoiceThatArrivesNeverBreaksASystemPause() async throws {
+        try await withDownload { speech, source, output in
+            speech.previewVoice("pocket.en.alba")
+            speech.pauseForSystem()
+            #expect(speech.state == .paused)
+            source.holdsDownloads = false
+            await eventually { speech.naturalVoice?.key == "jane" }
+            #expect(speech.state == .paused); #expect(!output.playing)
+        }
+    }
+    @Test func aVoiceNobodyWaitsForFailsSilently() async throws {
+        try await withDownload { speech, source, _ in
+            speech.selectVoice("pocket.en.alba")
+            source.failsDownloads = true; source.holdsDownloads = false
+            await eventually { speech.download == nil }
+            #expect(speech.playbackError == nil); #expect(speech.naturalVoice?.key == "alba")
+        }
+    }
+    @Test func aFailedDownloadStaysInItsLanguage() async throws {
+        try await withDownload { speech, source, _ in
+            speech.load(ReadingDocument(attributedText: NSAttributedString(string: "Dies ist ein deutscher Text. Wir hören aufmerksam zu.")))
+            speech.selectVoice("pocket.de.juergen")
+            source.failsDownloads = true; source.holdsDownloads = false
+            await eventually { speech.download == nil }
+            #expect(speech.playbackError == nil)
+            #expect(speech.preferredVoiceID == "pocket.de.juergen")
+        }
+    }
+    @Test func aVoiceThatCannotSpeakDoesNotReplaceOneThatCan() async throws {
+        try await withDownload { speech, source, _ in
+            source.mute = "jane"; source.holdsDownloads = false
+            await eventually { speech.playbackError != nil }
+            #expect(speech.naturalVoice?.key == "alba"); #expect(speech.preferredVoiceID == nil)
+        }
+    }
+    @Test func theNextSentenceIsAheadEvenWithoutWordTimes() async throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), output = FakeOutput(); source.holdsTiming = true
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        defer { speech.stop() }
+        let sentences = speech.document.sentences
+        speech.start()
+        // The first two sentences are spoken in one go. When the third begins is known without a recognizer.
+        let words = speech.document.words.filter { $0.location < sentences[2].location }.count
+        for _ in 0..<(words * 2 + 1) { await eventually { output.appended - output.consumed >= 50 }; output.listen(0.05) }
+        await eventually { speech.cursor.restartOffset == sentences[2].location }
+        speech.skip(-1)
+        #expect(speech.cursor.restartOffset == sentences[1].location)
     }
     @Test func aVoiceThatNoLongerExistsCountsAsNoChoice() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"

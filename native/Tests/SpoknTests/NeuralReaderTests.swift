@@ -17,6 +17,8 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     /// The recognizer hears nothing in the first recordings.
     var unheard = 0
     var failing = false
+    /// This voice arrives but can't speak.
+    var mute: String?
     var texts: [String] { lock.withLock { spokenTexts } }
     var cancellations: Int { lock.withLock { cancelled } }
     /// Voices by key that still have to be downloaded.
@@ -35,7 +37,7 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     func sampleRate(of voice: NaturalVoice) -> Double { Self.rate }
     func isInstalled(_ voice: NaturalVoice) -> Bool { !missing.contains(voice.key) }
     func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
-        if failing { throw MacIntegration.CaptureError(message: "no voice") }
+        if failing || mute == voice.key { throw MacIntegration.CaptureError(message: "no voice") }
         let words = SpokenText(text, language: "en")
         let names = words.words.map { (text as NSString).substring(with: $0.spoken) }
         let number = lock.withLock { spokenTexts.append(text); spelled[spokenTexts.count] = names; return spokenTexts.count }
@@ -84,16 +86,18 @@ final class FakeOutput: SpeechOutput {
     func append(_ samples: ArraySlice<Float>) { buffer += samples; appended += samples.count }
     func play() throws {
         if refuses { throw MacIntegration.CaptureError(message: "no output") }
-        playing = true
+        playing = true; holding = false
     }
-    func pause() { playing = false }
+    private(set) var holding = false
+    func hold() throws { if refuses { throw MacIntegration.CaptureError(message: "no output") }; playing = false; holding = true }
+    func pause() { playing = false; holding = false }
     func flush() { buffer = []; appended = 0; consumed = 0; flushes += 1; gaps = 0; starved = true }
     func close() {}
     /// Lets the listener hear up to this much.
     func listen(_ seconds: Double) {
         guard playing else { return }
         let wanted = Int(seconds * FakeSource.rate), count = min(wanted, buffer.count)
-        if count < wanted, !starved { gaps += 1 }
+        if count < wanted, count > 0 || !starved { gaps += 1 }
         starved = count < wanted
         played += buffer.prefix(count); buffer.removeFirst(count); consumed += count
     }
@@ -278,7 +282,7 @@ final class FakeOutput: SpeechOutput {
         await eventually { waiting == [false, true] }
         try? await Task.sleep(for: .milliseconds(100))
         #expect(waiting == [false, true]); #expect(reader.underruns == 1)
-        #expect(!output.playing)
+        #expect(!output.playing); #expect(output.holding, "The listener still expects sound")
         source.allowed = 6
         await eventually { output.appended == 600 }
         try? await Task.sleep(for: .milliseconds(50))
@@ -288,6 +292,23 @@ final class FakeOutput: SpeechOutput {
         output.listen(0.2); await eventually { waiting == [false, true, false] }
         #expect(reader.underruns == 1)
         reader.stop()
+    }
+    @Test func aBrokenOutputEndsTheReadingForGood() async {
+        let source = FakeSource(), output = FakeOutput()
+        let reader = NeuralReader(source: source, output: output)
+        let long = document(Array(repeating: Self.text, count: 20).joined(separator: " "))
+        var failures = 0
+        reader.onError = { _ in failures += 1 }
+        reader.rate = 2
+        reader.start(document: long, offset: long.words[5].location, voice: voice)
+        await eventually { output.appended > 2_000 }
+        output.refuses = true
+        reader.start(document: long, offset: long.words[8].location, voice: voice)
+        #expect(failures == 1)
+        try? await Task.sleep(for: .milliseconds(50))
+        let count = source.texts.count
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(source.texts.count == count, "Nobody listens anymore"); #expect(failures == 1)
     }
     @Test func lateWordTimesDoNotMoveAPausedReading() async {
         let source = FakeSource(), output = FakeOutput()
@@ -414,6 +435,15 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
         #expect(await log.most == 1); #expect(await log.done >= 3)
         try await turns.take("a", work)
         #expect(await log.done >= 4)
+        // Whoever gives up doesn't wait for the one in front.
+        let first = Task { try await turns.take("b") { try await Task.sleep(for: .seconds(20)) } }
+        try await Task.sleep(for: .milliseconds(20))
+        let second = Task { try await turns.take("b", work) }, begin = Date()
+        try await Task.sleep(for: .milliseconds(20)); second.cancel()
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(Date().timeIntervalSince(begin) < 5)
+        first.cancel(); _ = await first.result
+        try await turns.take("b", work)
     }
 }
 
@@ -522,6 +552,9 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
             for _ in 0..<4 { _ = render(ring, 100) }
         }
         #expect(ring.reading.gaps == 2)
+        // Too little for every block: each one ends in silence.
+        for _ in 0..<3 { ring.write(Array(repeating: 1, count: 60)[...]); _ = render(ring, 100) }
+        #expect(ring.reading.gaps == 5)
     }
     @Test func aLostDeviceRepeatsWhatNobodyHeard() {
         let ring = SpeechRing(capacity: 1_000)

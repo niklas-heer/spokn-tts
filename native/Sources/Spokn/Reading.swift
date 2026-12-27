@@ -45,9 +45,11 @@ struct SpeechCursor {
     private(set) var base = 0
     private(set) var word: NSRange?
     private(set) var length = 0
+    /// How far the voice has come while the words have no times yet.
+    private var reached = 0
     mutating func begin(length: Int, offset: Int) -> UUID {
         let token = UUID(); session = token; self.length = length
-        base = min(max(offset, 0), length); word = nil
+        base = min(max(offset, 0), length); word = nil; reached = base
         return token
     }
     mutating func accept(_ range: NSRange, session token: UUID) -> NSRange? {
@@ -56,6 +58,7 @@ struct SpeechCursor {
         let mapped = NSRange(location: base + range.location, length: range.length)
         word = mapped; return mapped
     }
+    mutating func reach(_ offset: Int) { reached = min(max(reached, offset), length) }
     mutating func invalidate() { session = nil }
-    var restartOffset: Int { word?.location ?? base }
+    var restartOffset: Int { max(word?.location ?? base, reached) }
 }

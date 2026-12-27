@@ -19,6 +19,8 @@ protocol SpeechOutput: AnyObject {
     func open(sampleRate: Double) throws
     func append(_ samples: ArraySlice<Float>)
     func play() throws
+    /// Stands still to collect audio. The listener still expects sound, unlike after `pause`.
+    func hold() throws
     func pause()
     /// Drops everything that was appended, without a click.
     func flush()
@@ -110,7 +112,8 @@ nonisolated final class SpeechRing: @unchecked Sendable {
                     output[index] = storage[(state.read + index) % capacity] * state.gain
                 }
                 state.read += filled
-                if filled < count, !state.starved { state.gaps += 1 }
+                // Speech that ends inside a block is a gap, also right after another one.
+                if filled < count, filled > 0 || !state.starved { state.gaps += 1 }
                 state.starved = filled < count
                 if state.starved { state.gain = 0 }
             }
@@ -131,7 +134,7 @@ final class EngineOutput: SpeechOutput {
     private var sampleRate = 24_000.0
     private var configured = false
     private var observer: NSObjectProtocol?
-    private var wantsPlayback = false
+    private var wantsPlayback = false, isHeld = false
     private var clock = SmoothClock()
     private var idle: Task<Void, Never>?
     private var rebuild: Task<Void, Never>?
@@ -203,14 +206,17 @@ final class EngineOutput: SpeechOutput {
         // What was rendered but not heard is lost with the old device.
         ring.rewind(to: Int(heard)); configured = false
         // Nobody wants private text on the speakers because a headphone ran out of battery.
-        if wantsPlayback, !Self.isAlive(device) { wantsPlayback = false; ring.setPlaying(false); onDeviceLost?() }
+        if wantsPlayback, !Self.isAlive(device) { loseDevice() }
         // One change arrives as several notices, and the new device needs a moment.
         rebuild?.cancel()
         rebuild = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self, self.wantsPlayback, !self.configured else { return }
-            do { try self.play() } catch { self.wantsPlayback = false; self.onInterruption?() }
+            do { if self.isHeld { try self.configure() } else { try self.play() } } catch { self.wantsPlayback = false; self.onInterruption?() }
         }
+    }
+    private func loseDevice() {
+        wantsPlayback = false; isHeld = false; ring.setPlaying(false); onDeviceLost?()
     }
     private static func isAlive(_ device: AudioDeviceID) -> Bool {
         var alive: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
@@ -220,20 +226,30 @@ final class EngineOutput: SpeechOutput {
     func append(_ samples: ArraySlice<Float>) { ring.write(samples); appended += samples.count }
     var space: Int { ring.space }
     func play() throws {
+        // An engine that stands still may not report that its device is gone.
+        if isHeld, configured, !Self.isAlive(device) { configured = false; loseDevice(); return }
         idle?.cancel(); idle = nil
-        wantsPlayback = true
+        wantsPlayback = true; isHeld = false
         if !configured { try configure() }
         if !engine.isRunning { try engine.start() }
         ring.setPlaying(true)
     }
+    func hold() throws {
+        if !configured || !wantsPlayback && !Self.isAlive(device) { try configure() }
+        wantsPlayback = true; isHeld = true
+        rest()
+    }
     func pause() {
-        wantsPlayback = false
+        wantsPlayback = false; isHeld = false
+        rest()
+    }
+    private func rest() {
         ring.setPlaying(false)
         // Let the fade reach the speaker, then release the audio hardware.
         idle?.cancel()
         idle = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, let self, !self.wantsPlayback else { return }
+            guard !Task.isCancelled, let self, !self.wantsPlayback || self.isHeld else { return }
             self.engine.pause()
         }
     }
@@ -241,7 +257,7 @@ final class EngineOutput: SpeechOutput {
     func close() {
         idle?.cancel(); idle = nil; rebuild?.cancel(); rebuild = nil
         flush(); ring.setPlaying(false)
-        wantsPlayback = false
+        wantsPlayback = false; isHeld = false
         engine.stop()
     }
 }
@@ -254,7 +270,7 @@ struct SmoothClock {
     mutating func advance(to measured: Double, speed: Double, limit: Double, now: UInt64 = mach_absolute_time()) -> Double {
         let elapsed = AVAudioTime.seconds(forHostTime: now) - AVAudioTime.seconds(forHostTime: updated)
         updated = now
-        guard let previous = position, elapsed < 0.5 else { position = max(0, measured); return position! }
+        guard let previous = position, elapsed < 0.5 else { position = max(position ?? 0, measured); return position! }
         let predicted = previous + elapsed * speed
         let error = measured - predicted
         // A tenth of a second at normal speed is a real jump. Anything less is jitter.

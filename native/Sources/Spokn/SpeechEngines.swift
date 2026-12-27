@@ -34,15 +34,27 @@ nonisolated final class SpeechEngines: SpeechSource {
 /// Loading a model takes seconds. Whoever asks for it meanwhile waits and finds it ready,
 /// instead of loading it a second time.
 actor Turns {
-    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var waiting: [String: [(id: UUID, turn: CheckedContinuation<Bool, Never>)]] = [:]
     func take(_ key: String, _ work: @Sendable () async throws -> Void) async throws {
         if waiting[key] == nil { waiting[key] = [] }
-        else { await withCheckedContinuation { waiting[key]?.append($0) } }
+        else {
+            let id = UUID()
+            let isMyTurn = await withTaskCancellationHandler {
+                await withCheckedContinuation { turn in
+                    if Task.isCancelled || waiting[key] == nil { turn.resume(returning: false) } else { waiting[key]?.append((id, turn)) }
+                }
+            } onCancel: { Task { await self.giveUp(id, key) } }
+            guard isMyTurn else { throw CancellationError() }
+        }
         defer {
-            if waiting[key]?.isEmpty == false { waiting[key]?.removeFirst().resume() } else { waiting[key] = nil }
+            if waiting[key]?.isEmpty == false { waiting[key]?.removeFirst().turn.resume(returning: true) } else { waiting[key] = nil }
         }
         try Task.checkCancellation()
         try await work()
+    }
+    private func giveUp(_ id: UUID, _ key: String) {
+        guard let index = waiting[key]?.firstIndex(where: { $0.id == id }) else { return }
+        waiting[key]?.remove(at: index).turn.resume(returning: false)
     }
 }
 
