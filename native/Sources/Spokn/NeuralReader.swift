@@ -230,7 +230,7 @@ final class NeuralReader {
         generation = (clip, task)
     }
     private func generate(_ clip: SpeechClip, voice: NaturalVoice) async throws {
-        for try await piece in try await source.speak(clip.spoken.text, voice: voice) {
+        for try await piece in try await source.speak(clip.spoken.phrased, voice: voice) {
             try Task.checkCancellation()
             clip.append(piece)
             fill()

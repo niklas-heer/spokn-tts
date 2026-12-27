@@ -43,6 +43,17 @@ nonisolated struct SpokenText: Sendable, Equatable {
         return result + tokens[next...]
     }
 
+    /// The text for an engine that cuts long sentences itself. A no-break space holds words together
+    /// that stand for one place on screen: "one point five", "Command Shift S".
+    var phrased: String {
+        var units = Array(text.utf16)
+        for (word, next) in zip(words, words.dropFirst()) where word.source == next.source {
+            let gap = NSMaxRange(word.spoken)
+            if next.spoken.location == gap + 1, units[gap] == 32 { units[gap] = 0xA0 }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
     /// Joins sentences a tokenizer cut inside something the voice reads as one: "Am 27. | Dezember", "z. | B. Milch".
     static func sentences(in source: String, language: String, tokens: [NSRange]) -> [NSRange] {
         let text = source as NSString

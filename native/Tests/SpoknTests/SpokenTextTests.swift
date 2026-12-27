@@ -118,6 +118,10 @@ import Foundation
         }
         #expect(inside("See No. |5", "en")); #expect(!inside("Vitamin C. |It helps", "en"))
     }
+    @Test func expressionsStayTogetherForTheEngine() {
+        #expect(SpokenText("Mit 1,75× und ⌘S", language: "de").phrased == "Mit eins\u{A0}Komma\u{A0}sieben\u{A0}fünf mal und Befehl\u{A0}Ess")
+        #expect(SpokenText("Ganz ohne", language: "de").phrased == "Ganz ohne")
+    }
     @Test func aSignedNumberWithZerosIsNoPhoneNumber() {
         #expect(SpokenText("The signed value is +00001234.", language: "en").text.contains("signed value"))
     }

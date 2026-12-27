@@ -110,7 +110,7 @@ actor PocketEngine {
     }
     func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
         guard let manager = managers[voice.pack] else { throw NotLoaded() }
-        let frames = try await manager.synthesizeStreaming(text: text, voice: voice.key)
+        let frames = try await manager.synthesizeStreaming(text: text.replacingOccurrences(of: "\u{A0}", with: " "), voice: voice.key)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 var softener = SibilanceFilter()
@@ -178,31 +178,88 @@ actor SupertonicEngine {
     }
 }
 
-/// Cuts text into pieces an engine can say in one breath, at the calmest places available.
+/// Cuts text into pieces Supertonic can say in one breath, at the calmest places available.
 nonisolated enum ClauseSplitter {
-    static func split(_ text: String, limit: Int = 110) -> [String] {
-        var rest = Substring(text), pieces: [String] = []
-        func cut(_ window: Substring, after marks: Set<Character>) -> String.Index? {
-            var index = window.endIndex
-            // Leave more than a scrap in front of the cut.
-            let earliest = window.index(window.startIndex, offsetBy: min(20, window.count))
-            while index > earliest {
-                let previous = window.index(before: index)
-                if marks.contains(window[previous]), index == window.endIndex || window[index].isWhitespace { return index }
-                index = previous
+    /// Above this FluidAudio cuts the text itself, and its cuts leave single words behind.
+    static let longest = Supertonic3Constants.maxChunkLengthLatinLong
+    /// The model sees 128 characters, counted with accents apart from their letters. The language
+    /// tags take nine of them and FluidAudio may add a period.
+    static let window = Supertonic3Constants.textTFixed - 10
+
+    private struct Part { let range: Range<String.Index>; let cut: Cut }
+    /// What it costs to stop behind a word.
+    private enum Cut: Double { case sentence = 0, clause = 10, phrase = 45, word = 60, never = 400 }
+
+    static func split(_ text: String) -> [String] {
+        let parts = parts(of: text)
+        guard !parts.isEmpty else { return [] }
+        // The cheapest way to say everything up to each part, and where its last piece begins.
+        var best = [(cost: 0.0, from: 0)]
+        for end in parts.indices {
+            var choice = (cost: Double.infinity, from: end)
+            for start in stride(from: end, through: 0, by: -1) {
+                let piece = text[parts[start].range.lowerBound..<parts[end].range.upperBound]
+                guard fits(piece) || start == end else { break }
+                let opens = start == 0 || parts[start - 1].cut == .sentence, closes = end == parts.count - 1 || parts[end].cut == .sentence
+                let cost = best[start].cost + price(of: piece.count, isWhole: opens && closes) + (end == parts.count - 1 ? 0 : parts[end].cut.rawValue)
+                if cost < choice.cost { choice = (cost, start) }
             }
-            return nil
+            best.append(choice)
         }
-        while rest.count > limit {
-            // A space at the front would be the best place to cut again and again.
-            rest = rest.drop { $0.isWhitespace }
-            let window = rest.prefix(limit)
-            let end = cut(window, after: [".", "!", "?", "…"]) ?? cut(window, after: [",", ";", ":", "–", "—"])
-                ?? window.lastIndex(where: \.isWhitespace) ?? window.endIndex
-            pieces.append(String(rest[..<end])); rest = rest[end...]
+        var pieces: [String] = [], end = parts.count
+        while end > 0 {
+            pieces.append(String(text[parts[best[end].from].range.lowerBound..<parts[end - 1].range.upperBound])); end = best[end].from
         }
-        pieces.append(String(rest))
-        return pieces.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { piece in piece.contains { $0.isLetter || $0.isNumber } }
+        return pieces.reversed().filter { piece in piece.contains { $0.isLetter || $0.isNumber } }
+    }
+    static func fits(_ piece: Substring) -> Bool {
+        piece.count <= longest && String(piece).decomposedStringWithCompatibilityMapping.unicodeScalars.count <= window
+    }
+    /// Few pieces of a similar length sound best. A scrap of a sentence has no melody; a short sentence has.
+    private static func price(of count: Int, isWhole: Bool) -> Double {
+        let length = Double(count), missing = max(0, 40 - length)
+        return 25 + length * length / 600 + missing * (isWhole ? 0.5 : 3)
+    }
+    /// The words of the text. One that is longer than a breath is cut wherever it has to be.
+    private static func parts(of text: String) -> [Part] {
+        var parts: [Part] = [], start = text.startIndex
+        while let first = text[start...].firstIndex(where: { !breaks($0) }) {
+            let end = text[first...].firstIndex(where: breaks) ?? text.endIndex
+            let next = text[end...].firstIndex { !breaks($0) }
+            var from = first
+            while !fits(text[from..<end]) {
+                var to = text.index(from, offsetBy: longest, limitedBy: end) ?? end
+                while !fits(text[from..<to]) { to = text.index(before: to) }
+                // Things that belong together, but don't fit: "eins Komma zwei drei …"
+                if let gap = text[from..<to].lastIndex(where: \.isWhitespace), gap > from { to = gap }
+                parts.append(Part(range: from..<to, cut: .word)); from = to
+                if from < end, text[from].isWhitespace { from = text.index(after: from) }
+            }
+            parts.append(Part(range: from..<end, cut: cut(after: text[from..<end], before: next.map { text[$0...] })))
+            start = end
+        }
+        return parts
+    }
+    /// A no-break space holds an expression together.
+    private static func breaks(_ character: Character) -> Bool { character.isWhitespace && character != "\u{A0}" && character != "\u{202F}" }
+    private static let conjunctions: Set<Substring> = ["und", "oder", "aber", "denn", "sondern", "weil", "dass", "wenn", "and", "or", "but", "because", "that", "when", "which", "et", "ou", "mais", "que", "y", "o", "pero", "e", "ma", "che", "mas"]
+    private static func cut(after word: Substring, before rest: Substring?) -> Cut {
+        guard let next = rest?.first else { return .sentence }
+        let end = word.last { !["\"", "'", ")", "]", "”", "“", "’", "»", "«"].contains($0) }
+        switch end {
+        case "!", "?", "…": return .sentence
+        case ".":
+            // "Dr. Müller", "J. Smith" and "5. mal" go on.
+            let name = word.dropLast().drop { !$0.isLetter && !$0.isNumber }
+            return next.isLowercase || name.count == 1 || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
+        case ",", ";", ":", "–", "—": return .clause
+        case "-" where word.count == 1: return .clause
+        default: break
+        }
+        if word.last == ")" { return .clause }
+        // "1 000 000"
+        if word.last?.isNumber == true, next.isNumber { return .never }
+        return conjunctions.contains(rest!.prefix { $0.isLetter }) ? .phrase : .word
     }
 }
 

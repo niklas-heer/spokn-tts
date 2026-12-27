@@ -536,6 +536,37 @@ nonisolated extension SystemRandomNumberGenerator { static func seeded(_ seed: I
         #expect(ClauseSplitter.split("Text " + endless + "  " + endless).joined() == "Text" + endless + endless)
         #expect(ClauseSplitter.split("Version 1.75 " + String(repeating: "läuft gut ", count: 12)).allSatisfy { !$0.hasSuffix("1.") })
     }
+    @Test func noFewWordsAreLeftBehind() {
+        for text in ["Als wir am Abend endlich in dem kleinen Dorf an der Küste ankamen, war die lange Suche nach einem Zimmer endlich beendet.",
+                     "Die Kolleginnen und Kollegen aus der Verwaltung haben die Unterlagen für das kommende Jahr schon vor drei Wochen beendet.",
+                     "Niemand hatte gedacht, dass die vielen kleinen Schritte der letzten Monate am Ende zu so einem schönen Ergebnis führen, endlich."] {
+            let pieces = ClauseSplitter.split(text)
+            #expect(pieces.joined(separator: " ") == text)
+            #expect(pieces.count == 2 && pieces.allSatisfy { $0.count >= 40 }, "\(pieces)")
+        }
+        #expect(ClauseSplitter.split("Als wir am Abend endlich in dem kleinen Dorf an der Küste ankamen, war die lange Suche nach einem Zimmer endlich beendet.")[0].hasSuffix("ankamen,"))
+    }
+    @Test func everyPieceFitsTheModel() {
+        // Umlauts count twice, so 110 characters can be too much.
+        let umlauts = String(repeating: "Übergrößen für höhere Bäume ", count: 14), mixed = String(repeating: "Größe ändern, prüfen … ", count: 20), endless = String(repeating: "ä", count: 300)
+        for text in [umlauts, mixed, endless, "Ja. " + umlauts] {
+            for piece in ClauseSplitter.split(text) {
+                #expect(piece.count <= 110)
+                #expect("<de>\(piece).</de>".decomposedStringWithCompatibilityMapping.unicodeScalars.count <= 128)
+            }
+        }
+        #expect(ClauseSplitter.split(endless).joined() == endless)
+    }
+    @Test func numbersAndNamesStayInOnePiece() {
+        let number = "eins\u{A0}Komma\u{A0}sieben\u{A0}fünf"
+        for padding in 0..<60 {
+            let text = String(repeating: "a", count: padding) + " " + String(repeating: "wort ", count: 16) + "am 5. mai um \(number) Prozent bei Dr. Müller und noch einmal weiter bis zum Ende der Straße"
+            let pieces = ClauseSplitter.split(text)
+            #expect(pieces.contains { $0.contains(number) } && pieces.contains { $0.contains("5. mai") } && pieces.contains { $0.contains("Dr. Müller") }, "\(pieces)")
+        }
+        let long = Array(repeating: "sieben", count: 40).joined(separator: "\u{A0}")
+        #expect(ClauseSplitter.split(long).flatMap { $0.split(separator: "\u{A0}") }.allSatisfy { $0 == "sieben" })
+    }
 }
 
 @Suite struct SpeechRingTests {
