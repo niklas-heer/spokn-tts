@@ -71,6 +71,8 @@ import AppKit
         return true
     }
     func selectVoice(_ identifier: String?) {
+        // Any choice answers the offer.
+        if offerAfterReading != nil { hasOffered = true }
         if let voice = naturalVoices.first(where: { $0.identifier == identifier }), !installed.contains(voice.identifier) { fetch(voice); return }
         guard identifier == nil || matchingVoices.contains(where: { $0.identifier == identifier }) || naturalVoices.contains(where: { $0.identifier == identifier }) else { return }
         // A later choice wins over a voice that is still on its way.
