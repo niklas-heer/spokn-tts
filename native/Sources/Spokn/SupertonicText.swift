@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 
 /// Supertonic reads letters only. It has no dictionary and no phonemes, so whatever it gets wrong has to
@@ -8,6 +9,10 @@ nonisolated enum SupertonicText {
         let plain = plain(text)
         return language == "de" ? GermanRespelling.shared.apply(plain) : plain
     }
+
+    /// FluidAudio speaks 5 % faster than the model by default. In German that costs clarity: at the model's own
+    /// speed about an eighth fewer words come out wrong. In English it makes no difference.
+    static func speed(for language: String) -> Float { language == "de" ? 1 : Supertonic3Constants.defaultSpeed }
 
     /// Characters the model has no token for, and what to write instead. It would stumble over each of them.
     static let replacements: [Unicode.Scalar: String] = [

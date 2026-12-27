@@ -166,7 +166,7 @@ actor SupertonicEngine {
                     guard let manager, let style = styles[voice.key] else { throw NotLoaded() }
                     for (index, clause) in ClauseSplitter.split(SupertonicText.prepared(text, language: voice.language)).enumerated() {
                         try Task.checkCancellation()
-                        let speech = try await manager.synthesize(text: clause, language: voice.language, style: style)
+                        let speech = try await manager.synthesize(text: clause, language: voice.language, style: style, speed: SupertonicText.speed(for: voice.language))
                         if index > 0 { continuation.yield(Array(repeating: 0, count: Supertonic3Constants.sampleRate / 20)) }
                         continuation.yield(speech.samples)
                     }

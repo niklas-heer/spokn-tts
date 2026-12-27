@@ -13,6 +13,9 @@ import Foundation
         // Everything else stays, also the space that holds an expression together.
         #expect(SupertonicText.plain("Größe: 5\u{A0}€ … ¿Qué? ça") == "Größe: 5\u{A0}€ … ¿Qué? ça")
     }
+    @Test func germanIsSpokenAtTheSpeedOfTheModel() {
+        #expect(SupertonicText.speed(for: "de") == 1); #expect(SupertonicText.speed(for: "en") > 1)
+    }
     @Test func loanwordsAreSpelledTheWayTheySound() {
         #expect(german("Die Trainerin sah beige Fans in der Garage.") == "Die Tränerin sah besch Fäns in der Garahsche.")
         #expect(german("Das Restaurant hat den Code.") == "Das Restohrong hat den Kohd.")

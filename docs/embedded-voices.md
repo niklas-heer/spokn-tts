@@ -59,6 +59,8 @@ Three steps in `SupertonicText.swift` and `SpeechEngines.swift` work around that
 2. **Respelling.** `GermanRespelling` writes a word the way it sounds: "besch", "Kohd". Abbreviations get the names of their letters: "PDF" becomes "Peh-Deh-Eff". This applies to German only.
 3. **Breaths.** The model sees 128 characters at a time. `ClauseSplitter` cuts longer sentences into pieces of similar length, at punctuation where it can, and never inside a number or a name.
 
+Spokn also uses the model's own speed for German. FluidAudio speaks 5 % faster by default. We compared both on 60 German sentences, with 900 recordings or more for each. At the faster speed 10.1 % of the words came out wrong, at the model's own 8.9 %. English didn't change, so it keeps the default. More computing steps, 10 or 12 instead of 8, made no difference either.
+
 ### Add a word
 
 Add a row to the table in `GermanRespelling`, for example `*Trainer* = Tränner`. A `*` allows more letters on that side, so this row also covers "Fußballtrainer" and "Trainerbank". Leave it out if the word hides in others: "Burger" is part of "Hamburger", "Etage" of "Anreisetage". The tests list more of these traps.
