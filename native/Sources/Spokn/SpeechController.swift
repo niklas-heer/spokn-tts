@@ -203,7 +203,9 @@ import AppKit
         }
         neural.onSentence = { [weak self] range in
             guard let self, !self.isPreviewing else { return }
-            self.cursor.reach(range.location); self.onSentence?(range)
+            // The place is the word people would click, not the quote or bullet before it.
+            if let first = self.document.words.first(where: { $0.location >= range.location }) { self.cursor.reach(first.location) }
+            self.onSentence?(range)
         }
         neural.onFinish = { [weak self] in
             guard let self else { return }

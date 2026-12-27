@@ -217,6 +217,23 @@ import AppKit
         do {
         }
     }
+    @Test(arguments: ["“Read me next,” she said and closed the heavy book. Then nobody spoke.", "• Read this one before all the others. • Then nobody spoke."])
+    func nextMovesOnFromAQuoteOrBullet(rest: String) async throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), output = FakeOutput(); source.holdsTiming = true
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: "This is the first sentence.\n" + rest.replacingOccurrences(of: " •", with: "\n•"))))
+        defer { speech.stop() }
+        let text = speech.document.text as NSString, second = text.range(of: "Read").location, third = text.range(of: "Then").location
+        speech.start()
+        let words = speech.document.words.filter { $0.location < second }.count + 3
+        for _ in 0..<words { await eventually { output.appended - output.consumed >= 100 }; output.listen(0.1) }
+        await eventually { speech.cursor.restartOffset == second }
+        speech.skip(1)
+        #expect(speech.cursor.restartOffset == third)
+    }
     @Test func theNextSentenceIsAheadEvenWithoutWordTimes() async throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
