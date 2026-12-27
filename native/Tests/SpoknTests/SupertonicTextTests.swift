@@ -60,6 +60,22 @@ import Foundation
     @Test func prefixesAndPluralsCount() {
         #expect(german("getrainiert, abscannen, WLANs und GmbHs") == "geträniert, abskennen, Welans und Geh-Emm-Beh-Hahs")
     }
+    /// The table knows parts of words, and German puts words together in every way.
+    @Test func partsThatOnlyLookLikeALoanwordStay() {
+        for text in ["Die Wasserversorgung und der Wasserverbrauch", "Besserverdiener und Messerverletzungen", "Autoreserveräder im Notreserveraum", "Häuserverkauf", "Porzellanservice und Kaffeeservice", "Detaillisten"] {
+            #expect(german(text) == text)
+        }
+        #expect(german("Updateserver, Webservern, Serverraum, Updatestatus und Restaurantseite") == "Apdehtsörver, Websörvern, Sörverraum, Apdehtstatus und Restorangseite")
+        #expect(german("Featureliste, Serverliste und Restauranttermin") == "Fietscherliste, Sörverliste und Restorangtermin")
+    }
+    @Test func englishEndsWithItsSentence() {
+        #expect(german("Am Do. hat der Manager ein Coaching.") == "Am Do. hat der Männitscher ein Kohtsching.")
+        #expect(german("Wir nutzen das Add-on. Der Manager plant das Update.") == "Wir nutzen das Add-on. Der Männitscher plant das Apdeht.")
+        #expect(german("Der On-Premise-Server auf orf.at braucht ein Update.") == "Der On-Premise-Sörver auf orf.at braucht ein Apdeht.")
+        #expect(german("DI MI DO FR: Service geschlossen") == "DI MI DO Eff-Err: Sörvis geschlossen")
+        for text in ["Read the PDF of the report.", "Check the FAQ and API docs.", "THE NEW SERVER IS ONLINE", "JUST DO IT", "Please click the PDF to open it"] { #expect(german(text) == text) }
+        #expect(german("\"Read the report\" steht im Update") == "\"Read the report\" steht im Apdeht")
+    }
     @Test func endlessWordsCostNothing() {
         let clock = ContinuousClock(), word = String(repeating: "update", count: 2_000)
         #expect(clock.measure { _ = german(word) } < .seconds(1))
@@ -79,7 +95,7 @@ import Foundation
             let sides = row.components(separatedBy: " = ")
             #expect(sides.count == 2 && !sides[1].contains("*"), "\(row)")
             let word = sides[0].replacingOccurrences(of: "*", with: "")
-            #expect(seen.insert(word.lowercased()).inserted, "\(word) stands there twice")
+            #expect(seen.insert(sides[0].lowercased()).inserted, "\(sides[0]) stands there twice")
             #expect(german(word) == sides[1], "\(row)")
             #expect(german("Test") == "Test")
         }

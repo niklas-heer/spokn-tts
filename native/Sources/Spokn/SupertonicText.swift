@@ -41,6 +41,7 @@ nonisolated struct GermanRespelling: Sendable {
     /// `*` stands for more letters: "*Update*" would also cover "Updates" and "Softwareupdate". Without it only the
     /// word itself counts, because "Burger" must not touch "Hamburger". Rows with a capital inside, such as "GmbH",
     /// match exactly. All others also match in lower case, in capitals and at the start of a sentence.
+    /// The longest word wins. "Kaffeeservice" stands here to stay as it is, and "*Server*" would be in "Wasserverbrauch".
     static let table = """
     AfD = Ah-Eff-Deh
     *Airbag* = Ärbäck
@@ -83,6 +84,7 @@ nonisolated struct GermanRespelling: Sendable {
     Default* = Difolt
     Dessert* = Dessär
     *Detail* = Detai
+    Detaillist* = Detaillist
     Donut* = Doh-Natt
     Drainage* = Drenasche
     Duisburg* = Düsburg
@@ -166,7 +168,7 @@ nonisolated struct GermanRespelling: Sendable {
     Rendezvous* = Rongdewu
     *Reportage* = Reportasche
     *Restaurant* = Restorang
-    *Restaurants* = Restorangs
+    *Restaurants = Restorangs
     *Sabotage* = Sabotasche
     *Saison* = Sesong
     *Sandwich* = Säntwitsch
@@ -174,8 +176,16 @@ nonisolated struct GermanRespelling: Sendable {
     Scan = Skenn
     *scannen = skennen
     Scans = Skenns
-    *Server* = Sörver
+    Server* = Sörver
+    *Server = Sörver
+    *Servern = Sörvern
+    *Servers = Sörvers
     *Service* = Sörvis
+    Kaffeeservice* = Kaffeeservice
+    Porzellanservice* = Porzellanservice
+    Speiseservice* = Speiseservice
+    Tafelservice* = Tafelservice
+    Teeservice* = Teeservice
     Single = Singl
     Soest* = Sohst
     Spam = S-pämm
@@ -202,7 +212,7 @@ nonisolated struct GermanRespelling: Sendable {
     *Trikot* = Triko
     *Update* = Apdeht
     updaten = apdehten
-    *Updates* = Apdäits
+    *Updates = Apdäits
     User* = Juser
     Vignette* = Vinjette
     Viper* = Wieper
@@ -226,17 +236,17 @@ nonisolated struct GermanRespelling: Sendable {
 
     private struct Entry { let spelling: String, opensLeft: Bool, opensRight: Bool }
     /// By lower case spelling, except for names in capitals.
-    private let entries: [String: Entry]
+    private let entries: [String: [Entry]]
     private let longest: Int
     private let shortest: Int
 
     init(table: String = Self.table) {
-        var entries: [String: Entry] = [:]
+        var entries: [String: [Entry]] = [:]
         for row in table.split(separator: "\n") {
             let sides = row.components(separatedBy: " = ")
             guard sides.count == 2 else { continue }
             let word = sides[0].trimmingCharacters(in: CharacterSet(charactersIn: "* "))
-            entries[Self.isName(word) ? word : word.lowercased()] = Entry(spelling: sides[1].trimmingCharacters(in: .whitespaces), opensLeft: sides[0].hasPrefix("*"), opensRight: sides[0].hasSuffix("*"))
+            entries[Self.isName(word) ? word : word.lowercased(), default: []].append(Entry(spelling: sides[1].trimmingCharacters(in: .whitespaces), opensLeft: sides[0].hasPrefix("*"), opensRight: sides[0].hasSuffix("*")))
         }
         self.entries = entries
         longest = entries.keys.map(\.count).max() ?? 0; shortest = entries.keys.map(\.count).min() ?? 0
@@ -262,21 +272,36 @@ nonisolated struct GermanRespelling: Sendable {
     private func respell(_ index: Int, of words: [String], _ gaps: [String]) -> String {
         let word = words[index], previous = index > 0 ? words[index - 1] : ""
         // "Second chance of the day" is English and stays English.
-        let isEnglish = (max(0, index - 3)...min(words.count - 1, index + 3)).contains { $0 != index && Self.english.contains(words[$0]) }
+        if isInEnglish(index, of: words, gaps) { return word }
         // "example Punkt IT" is an address.
-        if Self.isName(word), !isEnglish, previous != "Punkt" {
-            if let entry = entries[word] { return entry.spelling }
-            if word.last == "s", let entry = entries[String(word.dropLast())] { return entry.spelling + "s" }
+        if Self.isName(word), previous != "Punkt", previous != "DO" {
+            if let entry = entries[word]?.first { return entry.spelling }
+            if word.last == "s", let entry = entries[String(word.dropLast())]?.first { return entry.spelling + "s" }
         }
         // "MP3" and "H264" stay as they are.
         let touchesNumber = gaps[index].last?.isNumber == true || gaps[index + 1].first?.isNumber == true
         if !touchesNumber, let letters = spelledOut(word, after: previous) { return letters }
-        if isEnglish { return word }
         let isShouted = word.count > 3 && word.allSatisfy(\.isUppercase)
         return replaceParts(isShouted ? word.prefix(1) + word.dropFirst().lowercased() : word) ?? word
     }
-    /// Little words no German sentence has. "IT" is not "it".
-    private static let english: Set<String> = Set("the of and is this that with for to you your my our his their at are from by it on be we do DO".split(separator: " ").flatMap { [String($0), $0.capitalized] })
+    /// Whether one of the three words before or after is English, in the same sentence and the same quotation.
+    private func isInEnglish(_ index: Int, of words: [String], _ gaps: [String]) -> Bool {
+        func ends(_ gap: String) -> Bool { gap.contains("\"") || gap.contains(where: \.isWhitespace) && gap.contains { ".!?:;".contains($0) } }
+        // The "on" in "Add-on" and the "at" in "orf.at" are parts of something else.
+        func isEnglish(_ k: Int) -> Bool {
+            Self.english.contains(words[k]) && [gaps[k], gaps[k + 1]].allSatisfy { $0.isEmpty || $0.contains(where: \.isWhitespace) || $0.contains("\"") }
+        }
+        var k = index
+        while k > 0, index - k < 3, !ends(gaps[k]) { k -= 1; if isEnglish(k) { return true } }
+        k = index
+        while k < words.count - 1, k - index < 3, !ends(gaps[k + 1]) { k += 1; if isEnglish(k) { return true } }
+        return false
+    }
+    /// Little words no German sentence has. "Do." is a Thursday and "IS" an abbreviation.
+    private static let english: Set<String> = {
+        let clear = "the of and this that with for you your my our his their are from".split(separator: " ")
+        return Set(clear.flatMap { [String($0), $0.capitalized, $0.uppercased()] } + ["is", "to", "at", "by", "it", "on", "be", "we", "do"])
+    }()
 
     private func spelledOut(_ word: String, after previous: String) -> String? {
         let isPlural = word.count > 2 && word.hasSuffix("s"), name = isPlural ? String(word.dropLast()) : word
@@ -297,10 +322,13 @@ nonisolated struct GermanRespelling: Sendable {
         for length in stride(from: min(longest, letters.count), through: shortest, by: -1) {
             for start in 0...(letters.count - length) {
                 let end = start + length
-                guard let entry = entries[String(lower[start..<end])] else { continue }
+                guard let rows = entries[String(lower[start..<end])] else { continue }
                 let left = String(letters[..<start]), right = String(letters[end...])
                 // A scrap of one or two letters is no word: "Decoder" is not a code.
-                guard left.isEmpty || entry.opensLeft && (left.count > 2 || Self.prefixes.contains(left.lowercased())), right.isEmpty || entry.opensRight && Self.goesOn(right.lowercased(), after: lower[end - 1]) else { continue }
+                guard let entry = rows.first(where: { row in
+                    (left.isEmpty || row.opensLeft && (left.count > 2 || Self.prefixes.contains(left.lowercased())))
+                        && (right.isEmpty || row.opensRight && Self.goesOn(right.lowercased(), after: lower[end - 1]))
+                }) else { continue }
                 let spelling = letters[start].isUppercase ? entry.spelling.prefix(1).uppercased() + entry.spelling.dropFirst() : entry.spelling.prefix(1).lowercased() + entry.spelling.dropFirst()
                 return (left.isEmpty ? "" : replaceParts(left) ?? left) + spelling + (right.isEmpty ? "" : replaceParts(right) ?? right)
             }
@@ -308,12 +336,13 @@ nonisolated struct GermanRespelling: Sendable {
         return nil
     }
     private static func goesOn(_ rest: String, after last: Character) -> Bool {
-        // "spammen" is no "Spam".
-        endings.contains(rest) || rest.count > 2 && !(rest.first == last && ["en", "er", "in", "t"].contains(where: rest.dropFirst().hasPrefix)) && !derivations.contains(where: rest.hasPrefix)
+        // "spammen" is no "Spam", but "Restauranttermin" is a "Restaurant".
+        endings.contains(rest) || rest.count > 2 && !(rest.first == last && doubled.contains(String(rest.dropFirst()))) && !derivations.contains(where: rest.hasPrefix)
     }
     /// "getrainiert", "abscannen"
     private static let prefixes: Set<String> = ["ge", "an", "ab", "un"]
+    private static let doubled: Set<String> = ["en", "er", "ern", "ers", "erin", "end", "ende", "t", "te", "ten", "in"]
     private static let endings: Set<String> = ["s", "n", "e", "en", "er", "es", "in"]
     /// They change how the word before them sounds: "Saison" but "saisonal", "Budget" but "budgetieren".
-    private static let derivations = ["al", "är", "ier", "lier", "nier", "ist", "ur", "ag", "ade", "ate", "ell", "ine", "list", "llor"]
+    private static let derivations = ["al", "är", "ier", "lier", "nier", "ist", "ur", "ag", "ade", "ate", "ell", "ine", "llor"]
 }
