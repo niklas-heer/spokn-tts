@@ -91,7 +91,7 @@ nonisolated struct SpokenText: Sendable, Equatable {
         let written = before.trimmingCharacters(in: .whitespacesAndNewlines)
         guard written.hasSuffix(".") else { return false }
         if let end = left.text.last, end.isLetter || end.isNumber { return true }
-        return !endsShortLine(text, before: border) && SpeechVocabulary.of(language).isName(written, before: after)
+        return SpeechVocabulary.of(language).isName(written, before: after, isShortLine: endsShortLine(text, before: border))
     }
     /// "Nord-⏎Süd-Strecke", "Vor-⏎und Nachteile"
     private static func isCutWord(_ text: NSString, at border: Int) -> Bool {
@@ -114,6 +114,8 @@ nonisolated struct SpokenText: Sendable, Equatable {
     }
     /// The names of the months. The day in front of one belongs to it.
     static let months: Set<String> = Set(["en", "de", "fr", "es", "it", "pt"].flatMap { SpeechVocabulary.of($0).months })
+    /// Whether a word often begins a sentence, in English or German.
+    static func startsSentence(_ word: String) -> Bool { SpeechVocabulary.isStarter(word) }
 }
 
 /// Finds the parts of a text where the voice may say something else than what is written.
@@ -331,7 +333,8 @@ nonisolated private struct SpeechVocabulary: Sendable {
     var mixed: [String: String] = [:]
 
     /// "Johann S. | Bach", "J. | R. R. Tolkien", "Prof. | Dr. Meier". But "Plan B. | Dann weiter."
-    func isName(_ before: String, before after: String) -> Bool {
+    /// A short line may well end with a letter: "Vitamin C.⏎Vitamin D". But not with a title or before another initial.
+    func isName(_ before: String, before after: String, isShortLine: Bool = false) -> Bool {
         let word = before.dropLast().reversed().prefix { $0.isLetter }.reversed().map(String.init).joined()
         let next = after.drop { $0.isWhitespace }.prefix { $0.isLetter || $0 == "." }
         guard let first = next.first, first.isUppercase else { return false }
@@ -339,6 +342,7 @@ nonisolated private struct SpeechVocabulary: Sendable {
         if Self.titles.contains(word) { return isStarter != true }
         guard word.count == 1, word.first?.isUppercase == true else { return false }
         if next.dropFirst().first == "." { return true }
+        if isShortLine { return false }
         let kind = before.split(whereSeparator: \.isWhitespace).dropLast().last.map { $0.lowercased() }
         if let kind, Self.lettered.contains(kind) { return false }
         return isStarter == false
@@ -349,6 +353,7 @@ nonisolated private struct SpeechVocabulary: Sendable {
     /// Words that often begin a sentence. Everything else after "S." may be a name.
     private var starters: Set<String>? { code == "de" ? Self.germanStarters : code == "en" ? Self.englishStarters : nil }
     static let germanStarters: Set<String> = Set("Heute Gestern Morgen Leider Vielleicht Natürlich Trotzdem Außerdem Inzwischen Aber Alle Allerdings Als Am An Auch Auf Aus Bei Beim Bis Da Dabei Dadurch Daher Damit Danach Dann Das Dazu Dem Den Denn Der Des Deshalb Die Dies Diese Dieser Dieses Doch Dort Du Durch Ein Eine Einige Er Es Für Hier Ich Ihr Im In Ist Jede Jeder Jetzt Kein Keine Man Mit Nach Nicht Noch Nun Nur Ob Oder Ohne Seit Sie Sind So Sobald Sonst Um Und Unter Viele Vom Von Vor Während Was Weil Wenn Wer Wie Wir Wird Wo Zu Zudem Zum Zur Zwar".split(separator: " ").map(String.init))
+    static func isStarter(_ word: String) -> Bool { germanStarters.contains(word) || englishStarters.contains(word) }
     private static let englishStarters: Set<String> = Set("Yesterday Tomorrow Please Perhaps Maybe Unfortunately Finally Meanwhile A After All Also An And Are As At Because Before But By Can Did Do Does For From He Her Here His How However I If In Is It Its Later Let Many Most My No Not Now On Once One Or Our She Since So Some That The Their Then There These They This Those To Today We What When Where While Who Why With You Your".split(separator: " ").map(String.init))
 
     static func of(_ language: String) -> SpeechVocabulary {
@@ -359,7 +364,9 @@ nonisolated private struct SpeechVocabulary: Sendable {
         case "es": spanish
         case "it": italian
         case "pt": portuguese
-        default: other
+        case let code:
+            // The word for "and" still matters, in "voor-⏎en nadelen".
+            { var vocabulary = other; vocabulary.code = code; return vocabulary }()
         }
     }
     /// No voice speaks these here. Clean the text, but do not mix in foreign words.
@@ -1056,8 +1063,12 @@ nonisolated private struct SpeechWriter {
         if v.code == "en" {
             // "part-⏎time" and "brother-⏎in-law" keep their hyphen. "infor-⏎mation" and "in-⏎to" lose it.
             let first = text(a, e).lowercased(), end = runEnd(next)
-            if Self.englishFirstParts.contains(first) || (at(end) == "-" && isLetter(end + 1)) { return nil }
-            if let words = Self.englishWords { return words.contains(first + second) ? next : nil }
+            if Self.englishFirstParts.contains(first) { return nil }
+            if let words = Self.englishWords {
+                // No list has every word, but two halves that aren't words are one: "organi-⏎sation", "evi-⏎dence-based".
+                if !words.contains(first) || !words.contains(second) || Self.englishEndings.contains(second) { return next }
+                return words.contains(first + second) && !(at(end) == "-" && isLetter(end + 1)) ? next : nil
+            }
         }
         if isConjunction(next) { return nil }
         if v.code == "fr", Self.frenchSecondParts.contains(second) { return nil }
@@ -1071,6 +1082,8 @@ nonisolated private struct SpeechWriter {
         "it": ["e", "o", "ed"], "pt": ["e", "ou"], "nl": ["en", "of"], "sv": ["och", "eller"], "da": ["og", "eller"], "nb": ["og", "eller"], "no": ["og", "eller"]
     ]
     private static let englishFirstParts: Set<String> = Set("well self half two three twenty thirty forty fifty sixty seventy eighty ninety".split(separator: " ").map(String.init))
+    /// The list has these too, but none of them is a word: "colour-⏎ful".
+    private static let englishEndings: Set<String> = Set("ful fully less ness ment ments tion tions sion sions ing ings ed er ers est ly ity ities ous ously ive able ible al ally ance ence ist ists ism ise ised ising ize ized izing ship ships hood ward wards ty ry cy ic ics ical".split(separator: " ").map(String.init))
     /// Apple's list of common English words.
     nonisolated(unsafe) private static let englishWords = NLEmbedding.wordEmbedding(for: .english)
     private static let frenchSecondParts: Set<String> = Set("il elle ils elles on ce je tu nous vous moi toi lui leur là ci même être t".split(separator: " ").map(String.init))
@@ -2032,12 +2045,12 @@ nonisolated private struct SpeechWriter {
             }
             return true
         }
-        guard next > e + 1, kind(next) == .upper, kind(next + 1) == .lower || Self.numberedNames.contains(text(next, runEnd(next))), !SpeechVocabulary.germanStarters.contains(text(next, runEnd(next))), let ending = germanEnding(a, isMonth: false) else { return false }
+        guard next > e + 1, kind(next) == .upper, kind(next + 1) == .lower || Self.numberedNames.contains(text(next, runEnd(next))) || (at(runEnd(next)) == "-" && isLetter(runEnd(next) + 1)), !SpeechVocabulary.germanStarters.contains(text(next, runEnd(next))), let ending = germanEnding(a, isMonth: false) else { return false }
         return finish(ending)
     }
 
-    /// "Der 1. FC", "im 3. OG". Other capitals more often begin a sentence: "Es ist die 7. RTL zeigt …"
-    private static let numberedNames: Set<String> = ["FC", "FFC", "FSV", "SC", "SV", "TSV", "OG", "UG"]
+    /// "Der 1. FC", "im 3. OG", "die 2. WM". So does "der 75. NATO-Gipfel". Other capitals more often begin a sentence: "Es ist die 7. RTL zeigt …"
+    private static let numberedNames: Set<String> = ["FC", "FFC", "FSV", "SC", "SV", "TSV", "OG", "UG", "WM", "EM", "CD", "DVD", "LP", "PC", "LKW", "PKW", "DFB", "SMS"]
 
     // MARK: Symbols
 
@@ -2107,8 +2120,8 @@ nonisolated private struct SpeechWriter {
         let c = s[i], a = i
         let end = run(of: c), before = isGap(i - 1) || ["(", "[", "\"", "„", "="].contains(at(i - 1)) || (at(i - 1) == "“" && v.code != "de")
         if c == "-", at(end) == ">" { _ = pauseHere(end - i + 1); return }
-        // "Nord-⏎Süd" is one word on two lines.
-        if c == "-", end == i + 1, isLetter(i - 1), let next = lineAfterHyphen(i), !isConjunction(next) {
+        // "Nord-⏎Süd" is one word on two lines, and so is "up-⏎to-date".
+        if c == "-", end == i + 1, isLetter(i - 1), let next = lineAfterHyphen(i), !isConjunction(next) || at(runEnd(next)) == "-" {
             beginWrappedLine(at: next); punctuation(); i = next
             return
         }

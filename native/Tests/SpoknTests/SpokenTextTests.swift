@@ -112,6 +112,12 @@ import Foundation
     ]
     static let wrapped: [Example] = [
         .init("en", "The infor-\nmation is well-\nknown and forty-\ntwo", "The information is well-known and forty-two"),
+        .init("en", "The organi-\nsation uses evi-\ndence-based medicine and colour-\nful kilo-\nmetres", "The organisation uses evidence-based medicine and colourful kilometres"),
+        .init("en", "An up-\nto-date, one-\nto-one, black-\nand-white guide", "An up-to-date, one-to-one, black-and-white guide"),
+        .init("fr", "Un va-\net-vient constant", "Un va-et-vient constant"),
+        .init("nl", "Wat zijn de voor-\nen nadelen", "Wat zijn de voor- en nadelen"),
+        .init("sv", "Vilka för-\noch nackdelar", "Vilka för- och nackdelar"),
+        .init("de", "Wir feiern den 75. NATO-Gipfel und die 2. WM in Folge", "Wir feiern den fünfundsiebzigsten NATO-Gipfel und die zweite WM in Folge"),
         .init("en", "He works part-\ntime for low-\nincome families of his brother-\nin-law", "He works part-time for low-income families of his brother-in-law"),
         .init("en", "Walk in-\nto the pho-\nto studio, the act-\nor and the govern-\nment's plan-\net", "Walk into the photo studio, the actor and the government's planet"),
         .init("de", "Die Werk-\nstatt, das Kon-\nto und die Frau-\nen", "Die Werkstatt, das Konto und die Frauen"),

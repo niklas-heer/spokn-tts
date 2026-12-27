@@ -213,7 +213,8 @@ nonisolated enum ClauseSplitter {
         return pieces.reversed().filter { piece in piece.contains { $0.isLetter || $0.isNumber } }
     }
     static func fits(_ piece: Substring) -> Bool {
-        piece.count <= longest && String(piece).decomposedStringWithCompatibilityMapping.unicodeScalars.count <= window
+        // Counting all characters of a long text for every piece would take far too long.
+        (piece.index(piece.startIndex, offsetBy: longest, limitedBy: piece.endIndex) ?? piece.endIndex) == piece.endIndex && String(piece).decomposedStringWithCompatibilityMapping.unicodeScalars.count <= window
     }
     /// Few pieces of a similar length sound best. A scrap of a sentence has no melody; a short sentence has.
     private static func price(of count: Int, isWhole: Bool) -> Double {
@@ -254,7 +255,9 @@ nonisolated enum ClauseSplitter {
         case ".":
             // "Dr. Müller", "J. Smith" and "5. mal" go on.
             let name = bare.dropLast().drop { !$0.isLetter && !$0.isNumber }
-            return next.isLowercase || name.count == 1 || name.count == 2 && name.allSatisfy(\.isNumber) || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
+            // "She turned 25. Her friends …"
+            if (1...2).contains(name.count), name.allSatisfy(\.isNumber) { return SpokenText.startsSentence(String(rest!.prefix { $0.isLetter })) ? .sentence : .never }
+            return next.isLowercase || name.count == 1 || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
         case ",", ";", ":", "–", "—": return .clause
         case "-" where word.count == 1: return .clause
         default: break
