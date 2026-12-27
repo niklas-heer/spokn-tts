@@ -14,9 +14,10 @@ final class MacIntegration {
     private var handler: EventHandlerRef?
     private var lastExternalApplication: NSRunningApplication?
     private(set) var shortcutRegistered = false
-    init() {
+    init(registersShortcut: Bool = true) {
         rememberSource(NSWorkspace.shared.frontmostApplication)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        guard registersShortcut else { return }
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
             guard let context else { return OSStatus(eventNotHandledErr) }
@@ -61,7 +62,6 @@ final class MacIntegration {
     func capture() {
         // Keep the source app in front until capture completes. Showing our panel
         // first steals the focused accessibility element and the Copy destination.
-        guard captureTask == nil else { return }
         guard Self.accessibilityEnabled else {
             onCapture?(.failure(CaptureError(message: "Spokn needs permission to read your highlighted text. Click Enable Selection Access below, enable Spokn, then return to your text and press ⌘⇧S. You can also paste here with ⌘V."))); return
         }
@@ -69,41 +69,51 @@ final class MacIntegration {
         // they open spokn://read-selection; the selection lives in the last regular app.
         let frontmost = NSWorkspace.shared.frontmostApplication
         let source = frontmost.flatMap { Self.isExternalSource($0) ? $0 : nil } ?? lastExternalApplication
-        guard let source, !source.isTerminated else { failSelection(); return }
+        guard let source, !source.isTerminated else { cancelCapture(); failSelection(); return }
         // Browser accessibility selections can flatten block boundaries ("end.Next")
         // even when Copy supplies faithful HTML. Keep AX as a fallback only.
         let accessibilityContent = Self.accessibilitySelection(pid: source.processIdentifier)
-        captureTask = Task { [weak self] in
-            defer { self?.captureTask = nil }
-            do {
-                // Spokn's menu or a launcher may be in front; bring the source back before Copy.
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
-                    source.activate(options: [])
-                    for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
-                        try await Task.sleep(for: .milliseconds(25))
-                    }
-                }
-                // Do not synthesize Copy while the user is still holding ⌘⇧S.
-                for _ in 0..<60 {
-                    try Task.checkCancellation()
-                    if NSEvent.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty { break }
+        request(from: source.localizedName ?? "Selected text") {
+            // Spokn's menu or a launcher may be in front; bring the source back before Copy.
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
+                source.activate(options: [])
+                for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != source.processIdentifier {
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                guard NSEvent.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
-                      NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier else {
-                    self?.failSelection(); return
-                }
-                let content = try await Self.copySelection(from: .general) {
-                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier,
-                          let eventSource = CGEventSource(stateID: .privateState),
-                          let down = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
-                          let up = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false) else { return }
-                    down.flags = .maskCommand; up.flags = .maskCommand
-                    down.postToPid(source.processIdentifier); up.postToPid(source.processIdentifier)
-                }
+            }
+            // Do not synthesize Copy while the user is still holding ⌘⇧S.
+            for _ in 0..<60 {
+                try Task.checkCancellation()
+                if NSEvent.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard NSEvent.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier else { return nil }
+            let copied = try await Self.copySelection(from: .general, userCopies: Self.userCopies) {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier,
-                      let content = Self.preferredSelection(copied: content, accessibility: accessibilityContent) else { self?.failSelection(); return }
-                self?.onCapture?(.success(CapturedText(content: content, source: source.localizedName ?? "Selected text")))
+                      let eventSource = CGEventSource(stateID: .privateState),
+                      let down = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
+                      let up = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false) else { return }
+                down.flags = .maskCommand; up.flags = .maskCommand
+                down.postToPid(source.processIdentifier); up.postToPid(source.processIdentifier)
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier else { return nil }
+            return Self.preferredSelection(copied: copied, accessibility: accessibilityContent)
+        }
+    }
+    /// Only the newest request may answer, and only until something newer cancels it.
+    func request(from source: String, select: @escaping @MainActor () async throws -> NSAttributedString?) {
+        let previous = captureTask
+        previous?.cancel()
+        captureTask = Task { [weak self] in
+            // The previous request puts the clipboard back first. Its selection must not be saved as the user's.
+            await previous?.value
+            do {
+                try Task.checkCancellation()
+                let content = try await select()
+                try Task.checkCancellation()
+                guard let content else { self?.failSelection(); return }
+                self?.onCapture?(.success(CapturedText(content: content, source: source)))
             } catch is CancellationError {
                 // Dismissal or a newer request must never replay old clipboard text.
             } catch { self?.failSelection() }
@@ -158,7 +168,9 @@ final class MacIntegration {
 
     /// Snapshot every clipboard representation before Copy and restore it only if
     /// the clipboard still contains the result we consumed. Never read stale text.
-    static func copySelection(from board: NSPasteboard, sendCopy: () -> Void) async throws -> NSAttributedString? {
+    /// Once Copy is sent it can't be taken back, so a cancelled capture still waits for it and cleans up.
+    static func copySelection(from board: NSPasteboard, userCopies: () -> Bool = { false }, sendCopy: () -> Void) async throws -> NSAttributedString? {
+        try Task.checkCancellation()
         var saved: [NSPasteboardItem] = []
         var bytes = 0
         let before = board.changeCount
@@ -174,25 +186,38 @@ final class MacIntegration {
         }
         guard board.changeCount == before else { return nil }
         var consumed: Int?
+        var userCopied = false
         defer {
-            if let consumed, board.changeCount == consumed {
+            if let consumed, !userCopied, board.changeCount == consumed {
                 board.clearContents()
                 if !saved.isEmpty { board.writeObjects(saved) }
             }
         }
         sendCopy()
         for _ in 0..<40 {
-            try await Task.sleep(for: .milliseconds(25))
+            await uninterruptedSleep(25)
+            userCopied = userCopied || userCopies()
             guard board.changeCount != before else { continue }
             let changed = board.changeCount
-            consumed = changed
             // Copy may publish multiple formats in successive writes.
-            try await Task.sleep(for: .milliseconds(50))
-            guard board.changeCount == changed else { continue }
-            consumed = changed
+            await uninterruptedSleep(50)
+            userCopied = userCopied || userCopies()
+            consumed = board.changeCount
+            guard consumed == changed else { continue }
+            try Task.checkCancellation()
             return clipboard(from: board)?.content
         }
+        try Task.checkCancellation()
         return nil
+    }
+    /// A new task doesn't inherit the cancellation, so this sleeps through it.
+    private static func uninterruptedSleep(_ milliseconds: Int) async {
+        await Task { try? await Task.sleep(for: .milliseconds(milliseconds)) }.value
+    }
+    /// The user's own ⌘C or ⌘X. Spokn's Copy goes straight to the app and never shows up here.
+    private static func userCopies() -> Bool {
+        CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+            && [kVK_ANSI_C, kVK_ANSI_X].contains { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) }
     }
     private func failSelection() {
         onCapture?(.failure(CaptureError(message: "No selected text was received. Highlight a passage in the source app and press ⌘⇧S again. You can also copy it and paste here with ⌘V.")))

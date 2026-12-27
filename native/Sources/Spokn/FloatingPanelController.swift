@@ -8,16 +8,20 @@ final class FloatingPanel: NSPanel {
         if onKey?(event) == true { return }
         super.keyDown(with: event)
     }
-    override func cancelOperation(_ sender: Any?) { orderOut(sender) }
+    /// ⌘. arrives here. It dismisses like Escape, so speech and a pending capture end too.
+    override func cancelOperation(_ sender: Any?) { (windowController as? FloatingPanelController)?.dismiss() }
 }
 
 final class FloatingPanelController: NSWindowController, NSWindowDelegate {
     static let standardSize = NSSize(width: 640, height: 448)
     let reader: ReaderController
+    /// Newer text or a dismissal: a selection still on its way must not arrive anymore.
+    var onSupersede: (() -> Void)?
     private var dismissWork: DispatchWorkItem?
     private var keyMonitor: Any?
     private var sleepObserver: NSObjectProtocol?
     private let preferences: UserDefaults
+    private let workspace: NotificationCenter
     private var presentation = 0
     private var isPlacing = false
     var dismissAfterPlayback: Bool {
@@ -30,8 +34,8 @@ final class FloatingPanelController: NSWindowController, NSWindowDelegate {
     }
     private weak var sourceApplication: NSRunningApplication?
 
-    init(preferences: UserDefaults = .standard, speech: SpeechController? = nil) {
-        self.preferences = preferences
+    init(preferences: UserDefaults = .standard, speech: SpeechController? = nil, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+        self.preferences = preferences; self.workspace = workspace
         reader = ReaderController(preferences: preferences, speech: speech)
         let panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: Self.standardSize), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         panel.title = "Spokn"; panel.level = .floating
@@ -56,15 +60,15 @@ final class FloatingPanelController: NSWindowController, NSWindowDelegate {
             return self.handleKey(event) ? nil : event
         }
         // Nobody wants their selection read aloud to a room when the lid opens again.
-        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.reader.speech.state == .speaking { self?.reader.speech.toggle() } }
+        sleepObserver = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reader.speech.pauseForSystem() }
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     isolated deinit {
         dismissWork?.cancel()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        if let sleepObserver { workspace.removeObserver(sleepObserver) }
     }
 
     // MARK: Showing
@@ -126,18 +130,19 @@ final class FloatingPanelController: NSWindowController, NSWindowDelegate {
     }
 
     func receive(_ capture: CapturedText) {
+        onSupersede?()
         guard capture.content.length <= 100_000 else { showMessage("That's a long passage. Select up to 100,000 characters at a time."); return }
         guard !capture.content.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { showMessage("Your clipboard is empty. Copy a passage, then press ⌘V."); return }
         // Fill the page before it appears, so it never shows the previous text.
         if window?.isVisible == true { show(); reader.load(capture) } else { reader.load(capture); show() }
     }
     func showMessage(_ message: String) { reader.showWelcome(message: message); show() }
-    @objc func paste() {
-        guard let capture = MacIntegration.clipboard() else { showMessage("Copy a passage, then press ⌘V to start listening."); return }
+    func paste(from board: NSPasteboard = .general) {
+        guard let capture = MacIntegration.clipboard(from: board) else { onSupersede?(); showMessage("Copy a passage, then press ⌘V to start listening."); return }
         receive(capture)
     }
     func dismiss() {
-        cancelDismissal(); reader.speech.stop(); hide()
+        onSupersede?(); cancelDismissal(); reader.speech.stop(); hide()
         // Nonactivating panels normally leave source focus intact; restore only if needed.
         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier { sourceApplication?.activate() }
     }

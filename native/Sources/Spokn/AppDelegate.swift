@@ -23,6 +23,7 @@ import Sparkle
             case .failure(let error): self?.panel.showMessage(error.localizedDescription)
             }
         }
+        panel.onSupersede = { [weak self] in self?.integration.cancelCapture() }
         if UpdateFeed.isConfigured(Bundle.main.infoDictionary ?? [:]) {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         }
@@ -84,7 +85,7 @@ import Sparkle
         case .read(let text): panel.receive(CapturedText(content: NSAttributedString(string: text), source: "Automation"))
         case .paste: panel.paste()
         case .toggle: panel.reader.toggle()
-        case .stop: integration.cancelCapture(); panel.dismiss()
+        case .stop: panel.dismiss()
         case .show: panel.show()
         case .checkForUpdates: checkForUpdates()
         case .unknown(let command):
@@ -117,7 +118,7 @@ import Sparkle
     @objc private func capture() { integration.capture() }
     @objc private func paste() { panel.paste() }
     @objc private func toggle() { panel.reader.toggle() }
-    @objc private func stop() { integration.cancelCapture(); panel.dismiss() }
+    @objc private func stop() { panel.dismiss() }
     @objc private func toggleAutoDismiss(_ sender: NSMenuItem) { panel.dismissAfterPlayback.toggle() }
     @objc private func accessibility() { MacIntegration.openAccessibility() }
     @objc private func voices() { MacIntegration.openVoices() }
