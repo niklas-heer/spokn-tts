@@ -4,26 +4,28 @@
 
 # Spokn
 
-A little space to listen. Select text anywhere, press **⌘⇧S**, and a quiet floating panel reads it aloud beside your work. The current sentence glows softly; the spoken word has a stronger highlight. Spokn stays visible until you dismiss it.
+A little space to listen. Select text anywhere, press **⌘⇧S**, and a quiet floating panel reads it aloud beside your work. The text looks like it did where you copied it. A marker moves with the voice from word to word, and the page follows along.
 
 [Try the reader in your browser](https://spokn.nheer.io/#demo). Listen to Alba, choose a word to jump to it and change the reading speed.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
-    <img alt="Spokn's floating reader with the current sentence highlighted, a voice picker, playback controls, and a reading speed slider" src="docs/images/reader-light.png" width="720">
+    <img alt="Spokn's floating reader: a page of text with the current sentence tinted and the spoken word marked, above one row of controls" src="docs/images/reader-light.png" width="640">
   </picture>
 </p>
 
-Built entirely with **Swift 6 and AppKit**: `NSPanel`, TextKit, Natural Language, and AVFoundation. No web view, JavaScript runtime, Python service, account, or cloud synthesis. Optional open source Pocket TTS voices run locally through Core ML and FluidAudio.
+Built entirely with **Swift 6 and AppKit**: `NSPanel`, TextKit, Natural Language, and AVFoundation. No web view, JavaScript runtime, Python service, account, or cloud synthesis. The natural voices, Pocket TTS and Supertonic, run on your Mac through Core ML and FluidAudio.
 
 ## Why Spokn
 
 - **One shortcut, anywhere.** ⌘⇧S captures the selection from the frontmost app, preserving paragraphs, lists, emphasis, and links, then restores your clipboard.
-- **Follow along.** Sentence and word highlights track the speech engine's real callbacks, also after changing speed. Click a word to jump there.
-- **Local voices.** Pocket TTS voices such as Alba (English) and Jürgen (German) download once and run on your Mac. Apple voices remain available for other languages.
-- **Reads the way it looks.** Markdown, HTML, and RTF render as headings, emphasis, lists, quotes, code, and tables before Spokn tokenizes them for speech.
-- **Quiet by design.** Controls fade while you listen; hover or press a key to bring them back. Reduce Motion and VoiceOver are respected.
+- **Starts at once.** A warm voice speaks about a tenth of a second after you ask for it, and jumping to another word takes no longer.
+- **Guides your eyes.** The marker follows the audio you hear, at every speed. The line being read stays in the middle of the page. Scroll away and the page stays where you put it; **Follow** takes you back.
+- **Natural voices, on your Mac.** Voices for 24 languages download once and then work offline. Apple voices remain available.
+- **Looks like the original.** Fonts, colours, code, tables, quotes and pictures survive the copy. Colours move only as far as they must to stay readable in light and dark. Markdown is laid out too.
+- **Says what you see.** Shortcuts, units, versions and numbers are spoken in full, while the text on screen stays untouched.
+- **Quiet by design.** One row of controls that never moves the text. Reduce Motion, Increase Contrast and VoiceOver are respected.
 - **Automation.** `spokn://` URLs let launchers such as [Keywink](https://github.com/niklas-heer/Keywink) start, pause, or stop a reading.
 
 ## Install
@@ -38,18 +40,28 @@ Spokn requires macOS 14 Sonoma or later on Apple Silicon.
 
 1. Select text in another app and press **⌘⇧S**.
 2. The first time, allow Spokn under **System Settings → Privacy & Security → Accessibility**. The welcome panel has an **Allow Selection Access…** button. Return to the source app and press the shortcut again.
-3. Listen. **Space** pauses and resumes, **← / →** move between sentences, **Escape** stops and dismisses.
+3. Listen. **Space** pauses and resumes, **← / →** move between sentences, **Escape** stops and closes.
 
 Spokn sends Copy to the source app to keep formatting and restores the prior clipboard afterwards. Accessibility selection is the fallback when Copy is unavailable; an unchanged clipboard is never read as a new selection. Without a selection, open Spokn from the menu bar and press **⌘V** to read the clipboard.
 
-- **Speed.** The 0.5×–2× slider snaps in 0.25× steps. Highlights stay aligned after a change; the current word restarts at the new rate. Apple speech rate is nonlinear, so the multiplier describes the setting rather than an exact duration ratio.
-- **Navigation.** Click a word to jump backward or forward; paused playback stays paused. Drag and double-click still select text, and **Read from Here** is in the context menu.
+- **Speed.** 0.5× to 2× in steps of 0.25×. Natural voices change speed in mid-word without changing pitch. Apple voices restart the current word, and their multiplier describes the setting rather than an exact duration.
+- **Navigation.** Click a word to jump there; a paused reading stays paused. **⌘-click** opens a link. Drag and double-click still select text, and **Read from Here** is in the context menu.
+- **Window.** Drag its edges to resize it, or any empty part to move it. Spokn remembers the place for each display. **⌘+**, **⌘−** and **⌘0** change the text size.
 - **Hide After Playback** in the menu dismisses the panel after a passage finishes. It is off by default and remembered.
-- **Voices.** Spokn detects the passage's dominant language and picks a matching voice, preferring Pocket voices, then premium or enhanced Apple voices. The dropdown lists voices for that language and remembers your choice per language; **Automatic** restores the best Apple voice. The speaker button previews the selection. **Download System Voices…** opens the macOS voice manager.
+- **Voices.** Spokn detects the language of the text and uses the best voice you have for it: a natural voice if one is downloaded, otherwise the best Apple voice. Click the voice name to hear samples, choose another voice or download one. Your choice is remembered per language.
 
-### Local voices
+| Key | Action |
+| --- | --- |
+| Space, ←, → | Play or pause, previous and next sentence |
+| ⌘L | Follow the voice again after scrolling |
+| ⌘⇧V, ⌘R | Voices, reading speed |
+| ⌘+, ⌘−, ⌘0 | Text size |
+| ⌘V | Read the clipboard |
+| Esc | Close a list, then stop and close |
 
-Choose **Alba · Pocket TTS**, **Jürgen · Pocket TTS**, or another Pocket voice in the dropdown. First use downloads the language pack and a shared word-timing model; progress appears in the panel and subsequent playback stays on your Mac. See [local voice details](docs/embedded-voices.md) for storage, timing, benchmarks, and attribution.
+### Natural voices
+
+Pick a natural voice in the list and Spokn downloads it, together with a model that times the words. The current voice keeps reading until the new one is ready. See [voice details](docs/embedded-voices.md) for the engines, sizes, measurements and licences.
 
 ## Automation
 
@@ -97,7 +109,7 @@ mise run release # Developer ID signing, notarization, ZIP, checksum, and Sparkl
 
 Ad-hoc builds may need their Accessibility entry re-added after replacing the app; signed releases keep it. See [RELEASE.md](RELEASE.md) for the release process and the update feed.
 
-Opt-in voice checks download the real models: `mise run test-pocket` verifies English and German synthesis and word timing, `mise run benchmark-voices` compares the German packs, and `mise run review-voices` renders a pronunciation corpus (see [docs/voice-review.md](docs/voice-review.md)).
+Opt-in voice checks download the real models: `mise run test-voices` measures start, jumps and double speed in English and German without sound, and `mise run review-voices` renders a pronunciation corpus (see [docs/voice-review.md](docs/voice-review.md)).
 
 ## Structure
 
@@ -108,8 +120,8 @@ Opt-in voice checks download the real models: `mise run test-pocket` verifies En
 - `docs` — voice documentation and README images.
 - [`website`](website/README.md) contains the browser demo and its build, test and deployment instructions.
 
-The display and speech engine share one immutable UTF-16 text representation. Each utterance has a session identity, so stale callbacks from a stopped or replaced utterance cannot move the highlights. Sentence highlighting derives from the accepted word's sentence rather than a timer. Pocket voices use timestamps recognized from the generated audio and the actual playback position; unmatched words keep the sentence highlight rather than an estimated word timing.
+The display and speech engine share one immutable UTF-16 text representation. Each utterance has a session identity, so stale callbacks from a stopped or replaced utterance cannot move the highlights. Natural voices are timed by a recognizer that listens to the finished audio; the marker follows the position you hear, not the position being generated. A word the recognizer missed keeps the sentence mark instead of a guessed time.
 
 ## License
 
-MIT. Pocket TTS voices and models carry their own licenses; see [docs/embedded-voices.md](docs/embedded-voices.md) and the notices bundled in the app.
+MIT. The voices and models carry their own licenses; see [docs/embedded-voices.md](docs/embedded-voices.md) and the notices bundled in the app.

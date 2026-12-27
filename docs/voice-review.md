@@ -1,5 +1,7 @@
 # Pronunciation review — September 12, 2026
 
+> This review led to `SpokenText`, which now writes out shortcuts, units and numbers before synthesis. It describes the pipeline before that change and the Pocket voices only.
+
 Generated **56 audio chunks (6 minutes 33 seconds)** with the current Pocket TTS pipeline: Alba/English and Jürgen/German, seven categories, two trials per input. Where relevant, raw input was compared with a manually written-out alternative. Both trials use ordinary stochastic generation; this is a diagnostic sample, not a statistical benchmark.
 
 The self-contained [playable comparison](../build/voice-review/index.html) includes every WAV, the exact model input, Parakeet's transcript, and signal measurements. `build/voice-review/results.json` contains the raw results. Reproduce generation with `mise run review-voices`.
