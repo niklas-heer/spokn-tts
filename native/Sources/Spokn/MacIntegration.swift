@@ -204,8 +204,8 @@ final class MacIntegration {
             // copy something else that fast. What arrives later is ours only if it is the selection.
             // The wait goes on to the end either way: a late answer must not reach the next request.
             if Task.isCancelled, ContinuousClock.now - sent > .milliseconds(300) {
-                if let expected, letters(expected) == letters(board.string(forType: .string) ?? "") { consumed = changed }
-                break
+                if let expected, letters(expected) == letters(board.string(forType: .string) ?? "") { consumed = changed; break }
+                continue
             }
             // Copy may publish multiple formats in successive writes.
             await uninterruptedSleep(50)

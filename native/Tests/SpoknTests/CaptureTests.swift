@@ -30,7 +30,8 @@ import AppKit
         try await withBoard { board in
             var sent = false
             let task = Task {
-                try await MacIntegration.copySelection(from: board) {
+                // With the text known, a busy Mac that delivers late doesn't change the result.
+                try await MacIntegration.copySelection(from: board, expected: "Selection") {
                     sent = true
                     if moment.copy == 0 { write("Selection", to: board); return }
                     Task { try? await Task.sleep(for: .milliseconds(moment.copy)); write("Selection", to: board) }
@@ -151,7 +152,7 @@ import AppKit
             var sent = 0
             for text in ["First", "Second"] {
                 integration.request(from: "Test") {
-                    try await MacIntegration.copySelection(from: board) {
+                    try await MacIntegration.copySelection(from: board, expected: text) {
                         sent += 1
                         Task { try? await Task.sleep(for: .milliseconds(30)); write(text, to: board) }
                     }
@@ -174,6 +175,9 @@ import AppKit
                 }
             }
             await eventually { sent == 1 }
+            integration.cancelCapture()
+            // Something else on the clipboard doesn't end the wait.
+            try await Task.sleep(for: .milliseconds(360)); write("Menu", to: board)
             // This app ignores Copy.
             integration.request(from: "Next") { try await MacIntegration.copySelection(from: board) { sent += 1 } }
             await eventually { inbox.failures == 1 }
