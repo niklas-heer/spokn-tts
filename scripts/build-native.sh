@@ -28,9 +28,10 @@ mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources" "$app_dir/Conte
 cp "$bin_dir/Spokn" "$app_dir/Contents/MacOS/Spokn"
 cp "$root/native/Info.plist" "$app_dir/Contents/Info.plist"
 cp "$root/native/Resources/AppIcon.icns" "$app_dir/Contents/Resources/AppIcon.icns"
-# SwiftPM resource bundles must travel with the executable.
+# SwiftPM resource bundles must travel with the executable. FluidAudio's LuxTTS dictionary
+# stays out: Spokn never uses that voice, and the data comes from GPL-licensed eSpeak.
 for resource in "$bin_dir"/*.bundle; do
-  [[ -d "$resource" ]] || continue
+  [[ -d "$resource" && "$resource" != *LuxTts* ]] || continue
   cp -R "$resource" "$app_dir/Contents/Resources/"
 done
 cp "$root/native/Resources/ThirdPartyNotices.txt" "$app_dir/Contents/Resources/"
