@@ -203,6 +203,18 @@ enum CopiedText {
         #expect(try attribute(.link, of: "The list", in: text) == URL(string: "https://example.com"))
         #expect(!has(.link, "a file", in: text))
     }
+    /// What AppKit hands over depends on the SDK of the running program, so the app and the
+    /// test runner can see different texts for the same copy.
+    @Test func listsReadTheSameHoweverMacOSWritesThem() {
+        for (format, items, wanted) in [(NSTextList.MarkerFormat.disc, ["Bread", "Olives"], "•\tBread\n•\tOlives\n"), (.disc, ["•\tBread", "•\tOlives"], "•\tBread\n•\tOlives\n"), (.disc, ["\t•\tBread", "\t•\tOlives"], "•\tBread\n•\tOlives\n"), (.decimal, ["\t3.\tBread", "\t4.\tOlives"], "3.\tBread\n4.\tOlives\n")] {
+            let style = NSMutableParagraphStyle()
+            style.textLists = [NSTextList(markerFormat: format, options: 0)]
+            style.headIndent = 36
+            let text = NSMutableAttributedString(string: items.map { $0 + "\n" }.joined(), attributes: [.paragraphStyle: style, .font: NSFont.systemFont(ofSize: 13)])
+            TextFormatting.insertListMarkers(text)
+            #expect(text.string == wanted)
+        }
+    }
     @Test func picturesComeOnlyFromThePasteboard() throws {
         let png = try Self.picture()
         let inline = try html("<p>Before <img alt='dot' src='data:image/png;base64,\(png.base64EncodedString())'> after <img src='https://example.com/a.png' alt='a remote chart'> <img src='https://example.com/pixel.gif' width=1 height=1 alt='tracker'></p>")

@@ -47,12 +47,13 @@ enum TextFormatting {
         return result
     }
 
-    /// Newer versions of macOS leave list markers out of the text and expect the view to draw
-    /// them. The panel draws its own highlights with TextKit 1, which only knows markers as text.
-    private static func insertListMarkers(_ text: NSMutableAttributedString) {
+    /// Depending on the macOS version and the SDK an app was built with, a copied list arrives
+    /// without markers, with "•\t", or with "\t•\t". The panel draws its own highlights with
+    /// TextKit 1, which only knows markers as text, so every list ends up as "•\t".
+    static func insertListMarkers(_ text: NSMutableAttributedString) {
         let string = text.string as NSString
         var counters: [ObjectIdentifier: Int] = [:]
-        var markers: [(Int, NSAttributedString, NSRange)] = []
+        var markers: [(NSRange, NSAttributedString, NSRange)] = []
         var location = 0
         while location < string.length {
             let range = string.paragraphRange(for: NSRange(location: location, length: 0))
@@ -64,7 +65,9 @@ enum TextFormatting {
             counters[ObjectIdentifier(list)] = number + 1
             var marker = list.marker(forItemNumber: number)
             if list.isOrdered, !marker.hasSuffix("."), !marker.hasSuffix(")") { marker += "." }
-            guard !marker.isEmpty, !content.isEmpty, !content.hasPrefix(marker) else { continue }
+            let written = string.range(of: "^\\t+\\S{1,12}\\t", options: .regularExpression, range: range)
+            if written.location != NSNotFound { marker = string.substring(with: written).trimmingCharacters(in: .whitespaces) }
+            guard !marker.isEmpty, !content.isEmpty, written.location != NSNotFound || !content.hasPrefix(marker) else { continue }
             let style = paragraph.mutableCopy() as! NSMutableParagraphStyle
             let font = attributes[.font] as? NSFont ?? .systemFont(ofSize: 12)
             let hang = max(1.1 * font.pointSize, (marker as NSString).size(withAttributes: [.font: font]).width + 0.45 * font.pointSize)
@@ -73,12 +76,13 @@ enum TextFormatting {
             style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
             var plain = attributes.filter { [.font, .foregroundColor].contains($0.key) }
             plain[.paragraphStyle] = style
-            markers.append((range.location, NSAttributedString(string: marker + "\t", attributes: plain), range))
+            let replaced = written.location != NSNotFound ? written : NSRange(location: range.location, length: 0)
+            markers.append((replaced, NSAttributedString(string: marker + "\t", attributes: plain), range))
         }
         text.beginEditing()
-        for (location, marker, range) in markers.reversed() {
+        for (replaced, marker, range) in markers.reversed() {
             text.addAttribute(.paragraphStyle, value: marker.attribute(.paragraphStyle, at: 0, effectiveRange: nil)!, range: range)
-            text.insert(marker, at: location)
+            text.replaceCharacters(in: replaced, with: marker)
         }
         text.endEditing()
     }
