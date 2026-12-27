@@ -194,47 +194,33 @@ final class MacIntegration {
     private func failSelection() {
         onCapture?(.failure(CaptureError(message: "No selected text was received. Highlight a passage in the source app and press ⌘⇧S again. You can also copy it and paste here with ⌘V.")))
     }
-    static func richHTML(_ data: Data) -> NSAttributedString? {
-        guard data.count <= 2_000_000, var html = String(data: data, encoding: .utf8) else { return nil }
-        // Only structural markup and safe link destinations reach the importer.
-        // Active/resource elements and resource-loading attributes are stripped.
-        html = html.replacingOccurrences(of: #"(?is)<(script|style|head|iframe|object|svg|math)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
-        let allowed: Set<String> = ["p", "div", "br", "a", "b", "strong", "i", "em", "u", "s", "strike", "blockquote", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "tr", "td", "th"]
-        let pattern = try! NSRegularExpression(pattern: #"<[^>]*>"#)
-        let original = html as NSString
-        let safe = NSMutableString(string: html)
-        for match in pattern.matches(in: html, range: NSRange(location: 0, length: original.length)).reversed() {
-            let tag = original.substring(with: match.range)
-            let inner = tag.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
-            let closing = inner.hasPrefix("/")
-            let name = inner.drop(while: { $0 == "/" }).prefix(while: { $0.isLetter || $0.isNumber }).lowercased()
-            var replacement = allowed.contains(name) ? "<\(closing ? "/" : "")\(name)>" : ""
-            if name == "a", !closing,
-               let href = tag.range(of: #"(?is)\bhref\s*=\s*(["'])(.*?)\1"#, options: .regularExpression) {
-                let attribute = String(tag[href])
-                if let equals = attribute.firstIndex(of: "=") {
-                    let value = attribute[attribute.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines).dropFirst().dropLast()
-                    if let scheme = URL(string: String(value))?.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme) {
-                        let escaped = value.replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-                        replacement = "<a href=\"\(escaped)\">"
-                    }
-                }
-            }
-            safe.replaceCharacters(in: match.range, with: replacement)
-        }
-        let body = "<html><body>\(safe)</body></html>"
-        return try? NSAttributedString(data: Data(body.utf8), options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue], documentAttributes: nil)
-    }
+    static func richHTML(_ data: Data) -> NSAttributedString? { HTMLText.attributedString(data) }
 
+    /// Picks the flavour that shows the source best. Browsers and the apps built on them describe
+    /// their page as HTML with computed styles. Native apps such as Notes, Pages and Word write
+    /// rich text themselves, and their HTML, if any, is the poorer copy.
     static func clipboard(from board: NSPasteboard = .general) -> CapturedText? {
-        // RTF preserves paragraphs, lists, emphasis and links without loading remote HTML resources.
-        if let data = board.data(forType: .rtf), data.count <= 2_000_000,
-           let rich = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
-            return CapturedText(content: rich, source: "Clipboard")
+        func captured(_ content: NSAttributedString?) -> CapturedText? {
+            guard let content, content.string.contains(where: { !$0.isWhitespace && $0 != "\u{FFFC}" }) else { return nil }
+            return CapturedText(content: content, source: "Clipboard")
         }
-        if let data = board.data(forType: .html), let rich = richHTML(data) {
-            return CapturedText(content: rich, source: "Clipboard")
+        func rich(_ type: NSPasteboard.PasteboardType, _ kind: NSAttributedString.DocumentType) -> CapturedText? {
+            guard let data = board.data(forType: type), data.count <= 32_000_000 else { return nil }
+            return captured(TextFormatting.richText(data, type: kind))
         }
+        // Safari and Mail add a web archive, which also holds the page's pictures.
+        if let data = board.data(forType: NSPasteboard.PasteboardType("com.apple.webarchive")), data.count <= 32_000_000,
+           let archive = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let page = archive["WebMainResource"] as? [String: Any], page["WebResourceMIMEType"] as? String == "text/html",
+           let html = page["WebResourceData"] as? Data {
+            var images: [String: Data] = [:]
+            for resource in archive["WebSubresources"] as? [[String: Any]] ?? [] {
+                if let address = resource["WebResourceURL"] as? String, let data = resource["WebResourceData"] as? Data { images[address] = data }
+            }
+            if let copy = captured(HTMLText.attributedString(html, images: images)) { return copy }
+        }
+        if let copy = rich(.rtfd, .rtfd) ?? rich(.rtf, .rtf) { return copy }
+        if let data = board.data(forType: .html), let copy = captured(HTMLText.attributedString(data)) { return copy }
         guard let plain = board.string(forType: .string) else { return nil }
         return CapturedText(content: NSAttributedString(string: plain), source: "Clipboard")
     }
