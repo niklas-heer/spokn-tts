@@ -21,8 +21,11 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     var cancellations: Int { lock.withLock { cancelled } }
     /// Voices by key that still have to be downloaded.
     var missing: Set<String> = []
+    /// The recognizer is still loading.
+    var holdsTiming = false
     var holdsDownloads = false, failsDownloads = false
     func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
+        while timing, holdsTiming { try await Task.sleep(for: .milliseconds(2)) }
         guard missing.contains(voice.key) else { return }
         progress(SpeechPreparation(stage: .voice, fraction: 0.5))
         while holdsDownloads { try await Task.sleep(for: .milliseconds(2)) }
@@ -70,18 +73,28 @@ final class FakeOutput: SpeechOutput {
     var heard: Double { Double(consumed) }
     var rate: Float = 1
     var onInterruption: (() -> Void)?
+    var onDeviceLost: (() -> Void)?
+    private(set) var gaps = 0
+    private var starved = true
+    /// The device is broken.
+    var refuses = false
     private var buffer: [Float] = []
     private(set) var played: [Float] = []
     func open(sampleRate: Double) throws {}
     func append(_ samples: ArraySlice<Float>) { buffer += samples; appended += samples.count }
-    func play() throws { playing = true }
+    func play() throws {
+        if refuses { throw MacIntegration.CaptureError(message: "no output") }
+        playing = true
+    }
     func pause() { playing = false }
-    func flush() { buffer = []; appended = 0; consumed = 0; flushes += 1 }
+    func flush() { buffer = []; appended = 0; consumed = 0; flushes += 1; gaps = 0; starved = true }
     func close() {}
     /// Lets the listener hear up to this much.
     func listen(_ seconds: Double) {
         guard playing else { return }
-        let count = min(Int(seconds * FakeSource.rate), buffer.count)
+        let wanted = Int(seconds * FakeSource.rate), count = min(wanted, buffer.count)
+        if count < wanted, !starved { gaps += 1 }
+        starved = count < wanted
         played += buffer.prefix(count); buffer.removeFirst(count); consumed += count
     }
 }
@@ -128,6 +141,22 @@ final class FakeOutput: SpeechOutput {
         let reader = NeuralReader(source: source, output: output)
         reader.start(document: document(), offset: 0, voice: voice)
         await eventually("The first pieces play while the rest is still being made") { output.appended == 300 }
+        reader.stop()
+    }
+    @Test func theVoiceDoesNotWaitForTheWordTimer() async {
+        let source = FakeSource(), output = FakeOutput()
+        source.holdsTiming = true
+        let reader = NeuralReader(source: source, output: output)
+        var word: NSRange?
+        reader.onWord = { if let range = $0 { word = range } }
+        // As at launch: warming up is still busy when the first reading starts.
+        reader.warm(voice)
+        reader.start(document: document(), offset: 0, voice: voice)
+        await eventually { output.appended > 1_000 }
+        output.listen(0.25)
+        #expect(word == nil)
+        source.holdsTiming = false
+        await eventually("The marks catch up") { word != nil }
         reader.stop()
     }
     @Test func jumpsInsideFinishedSpeechReuseIt() async throws {
@@ -221,16 +250,61 @@ final class FakeOutput: SpeechOutput {
     @Test func aVoiceThatFailsReportsOnceAndCanBeRetried() async {
         let source = FakeSource(), output = FakeOutput()
         source.failing = true
-        let reader = NeuralReader(source: source, output: output)
+        let reader = NeuralReader(source: source, output: output), document = document()
         var failures: [String] = []
         reader.onError = { failures.append($0.localizedDescription) }
-        reader.start(document: document(), offset: 0, voice: voice)
+        reader.start(document: document, offset: 0, voice: voice)
         await eventually { !failures.isEmpty }
         #expect(failures.count == 1)
         source.failing = false
-        reader.start(document: document(), offset: 0, voice: voice)
-        await eventually { output.appended > 0 }
+        var finished = false
+        reader.onFinish = { finished = true }
+        reader.start(document: document, offset: 0, voice: voice)
+        for _ in 0..<2_000 where !finished { output.listen(0.1); try? await Task.sleep(for: .milliseconds(2)) }
+        #expect(finished, "Retry reads the same text to its end")
+        #expect(output.played.count == document.words.count * 100)
         #expect(failures.count == 1)
+    }
+    @Test func aSlowVoicePausesOnceAndCollectsAReserve() async {
+        let source = FakeSource(), output = FakeOutput()
+        source.allowed = 3
+        let reader = NeuralReader(source: source, output: output)
+        var waiting: [Bool] = []
+        reader.onWaiting = { waiting.append($0) }
+        reader.start(document: document(), offset: 0, voice: voice)
+        await eventually { output.appended == 300 }
+        output.listen(0.2); await eventually { waiting == [false] }
+        output.listen(0.2)
+        await eventually { waiting == [false, true] }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(waiting == [false, true]); #expect(reader.underruns == 1)
+        #expect(!output.playing)
+        source.allowed = 6
+        await eventually { output.appended == 600 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!output.playing, "A few words would only run dry again")
+        source.allowed = .max
+        await eventually { output.playing }
+        output.listen(0.2); await eventually { waiting == [false, true, false] }
+        #expect(reader.underruns == 1)
+        reader.stop()
+    }
+    @Test func lateWordTimesDoNotMoveAPausedReading() async {
+        let source = FakeSource(), output = FakeOutput()
+        source.allowed = 6
+        let reader = NeuralReader(source: source, output: output)
+        var words: [NSRange] = []
+        reader.onWord = { if let word = $0 { words.append(word) } }
+        reader.start(document: document(), offset: 0, voice: voice)
+        await eventually { output.appended == 600 }
+        output.listen(0.35); reader.pause()
+        let before = words
+        source.allowed = .max
+        await eventually { reader.isSettled }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(words == before)
+        reader.resume()
+        await eventually { words.count > before.count }
         reader.stop()
     }
     /// Random listening sessions: whatever the reader does, clips stay in order and the end is reached.
@@ -291,6 +365,17 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
         #expect(library.gap(from: 0, length: 60) == nil)
         #expect(abs(library.ready(from: library.clip(at: 0)!, time: 0.5) - 3.5) < 0.001)
     }
+    @Test func aPlaceWithoutATimeIsSpokenAgainInsteadOfGuessed() {
+        let clip = clip(100, 200, seconds: 10)
+        #expect(clip.time(for: 100) == 0)
+        #expect(clip.time(for: 180) == nil, "Nothing was recognized")
+        clip.words = [AudioWord(range: NSRange(location: 110, length: 5), start: 1, end: 1.4), AudioWord(range: NSRange(location: 200, length: 5), start: 6, end: 6.4)]
+        #expect(clip.time(for: 112) == 0.97)
+        #expect(clip.time(for: 125) == 0.97, "One word missed: a little early is fine")
+        #expect(clip.time(for: 180) == nil)
+        #expect(clip.time(for: 290) == nil)
+        #expect(clip.time(for: 105) == 0)
+    }
     @Test func memoryStaysBoundedAndKeepsWhatIsNear() {
         var library = SpeechLibrary(byteLimit: 5 * 4_000)
         for index in 0..<10 { library.insert(clip(index * 10, 10)) }
@@ -317,6 +402,21 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
     }
 }
 
+@Suite struct TurnsTests {
+    /// Two readings that need the same model load it once, also when the first one gives up.
+    @Test func oneCallerAtATime() async throws {
+        actor Log { var running = 0, most = 0, done = 0; func enter() { running += 1; most = max(most, running) }; func leave() { running -= 1; done += 1 } }
+        let turns = Turns(), log = Log()
+        let work: @Sendable () async throws -> Void = { await log.enter(); try? await Task.sleep(for: .milliseconds(10)); await log.leave(); try Task.checkCancellation() }
+        let tasks = (0..<5).map { _ in Task { try await turns.take("a", work) } }
+        tasks[0].cancel(); tasks[2].cancel()
+        for task in tasks { _ = await task.result }
+        #expect(await log.most == 1); #expect(await log.done >= 3)
+        try await turns.take("a", work)
+        #expect(await log.done >= 4)
+    }
+}
+
 @Suite struct WordAlignmentTests {
     func heard(_ words: [String]) -> [WordAlignment.Heard] {
         words.enumerated().map { .init(word: $0.element, start: Double($0.offset), end: Double($0.offset) + 0.5) }
@@ -332,6 +432,10 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
     @Test func namesTheRecognizerRespellsStillGetTheirTime() {
         #expect(matched("Then Kyutai shipped it", ["Then", "Qtai", "shipped", "it"]).map(\.0) == ["Then", "Kyutai", "shipped", "it"])
         #expect(matched("I waited 12 days", ["I", "waited", "twelve", "days"]).map(\.0) == ["I", "waited", "12", "days"])
+    }
+    @Test func somethingElseEntirelyGetsNoTimes() {
+        #expect(matched("cat dog", ["ink", "pen"]).isEmpty)
+        #expect(matched("one two cat dog fox five six", ["one", "two", "ink", "pen", "rug", "five", "six"]).map(\.0) == ["one", "two", "five", "six"])
     }
     @Test func missedWordsStayWithoutATime() {
         #expect(matched("one two three four five six", ["one", "two", "five", "six"]).map(\.0) == ["one", "two", "five", "six"])
@@ -358,6 +462,7 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
         #expect(ClauseSplitter.split(" … ").isEmpty)
         let endless = String(repeating: "a", count: 250)
         #expect(ClauseSplitter.split(endless).joined() == endless)
+        #expect(ClauseSplitter.split("Text " + endless + "  " + endless).joined() == "Text" + endless + endless)
         #expect(ClauseSplitter.split("Version 1.75 " + String(repeating: "läuft gut ", count: 12)).allSatisfy { !$0.hasSuffix("1.") })
     }
 }
@@ -397,6 +502,37 @@ extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> Seede
         // The last sound left with the second block. Time since then counts as listening.
         #expect(ring.reading.before == 300)
         #expect(ring.reading.hostTime == 2)
+    }
+    @Test func pausingAfterTheLastSampleStillReachesTheEnd() {
+        let ring = SpeechRing(capacity: 1_000)
+        ring.setPlaying(true)
+        ring.write(Array(repeating: 1, count: 300)[...])
+        _ = render(ring, 300)
+        ring.setPlaying(false); ring.setPlaying(true)
+        #expect(ring.reading.hostTime > 0, "Nothing more will be rendered, so the clock has to run by itself")
+        #expect(ring.reading.before == 300)
+    }
+    @Test func gapsCountOnceEach() {
+        let ring = SpeechRing(capacity: 1_000)
+        ring.setPlaying(true)
+        for _ in 0..<3 { _ = render(ring, 100) }
+        #expect(ring.reading.gaps == 0, "Waiting for the first sound is no gap")
+        for _ in 0..<2 {
+            ring.write(Array(repeating: 1, count: 150)[...])
+            for _ in 0..<4 { _ = render(ring, 100) }
+        }
+        #expect(ring.reading.gaps == 2)
+    }
+    @Test func aLostDeviceRepeatsWhatNobodyHeard() {
+        let ring = SpeechRing(capacity: 1_000)
+        ring.setPlaying(true)
+        ring.write((0..<600).map(Float.init)[...])
+        _ = render(ring, 500)
+        ring.rewind(to: 250)
+        #expect(ring.reading.consumed == 250)
+        #expect(render(ring, 300).last == 549)
+        ring.rewind(to: 900)
+        #expect(ring.reading.consumed == 550, "Never skips ahead")
     }
     @Test func pausingAndJumpingFadeInsteadOfClicking() {
         for jump in [true, false] {

@@ -25,8 +25,9 @@ nonisolated struct NaturalVoice: Sendable, Equatable {
         } : []
         return language == "en" ? pocket + supertonic : supertonic + pocket
     }
+    /// Only voices whose recordings allow commercial use. Kyutai also publishes some that do not.
     private static let pocketVoices: [String: [(String, String, String)]] = [
-        "en": [("Alba", "alba", "Warm and lively"), ("Marius", "marius", "Relaxed"), ("Cosette", "cosette", "Gentle")],
+        "en": [("Alba", "alba", "Warm and lively"), ("Jane", "jane", "Woman’s voice"), ("Michael", "michael", "Man’s voice")],
         "de": [("Jürgen", "juergen", "Calm")],
         "fr": [("Estelle", "estelle", "Clear")],
         "es": [("Lola", "lola", "Clear")],

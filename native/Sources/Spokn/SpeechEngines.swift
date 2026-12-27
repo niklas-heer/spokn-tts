@@ -6,6 +6,7 @@ import Foundation
 nonisolated final class SpeechEngines: SpeechSource {
     static var directory: URL { URL.applicationSupportDirectory.appendingPathComponent("Spokn/Models", isDirectory: true) }
     private let pocket = PocketEngine(), supertonic = SupertonicEngine(), timer = WordTimer()
+    private let turns = Turns()
 
     func isInstalled(_ voice: NaturalVoice) -> Bool {
         WordTimer.isInstalled && (voice.engine == .pocket ? PocketEngine.isInstalled(voice) : SupertonicEngine.isInstalled(voice))
@@ -13,10 +14,10 @@ nonisolated final class SpeechEngines: SpeechSource {
     func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
         let reporter = PreparationReporter(progress)
         switch voice.engine {
-        case .pocket: try await pocket.prepare(voice, reporter: reporter)
-        case .supertonic: try await supertonic.prepare(voice, reporter: reporter)
+        case .pocket: try await turns.take("pocket.\(voice.language)") { [pocket] in try await pocket.prepare(voice, reporter: reporter) }
+        case .supertonic: try await turns.take("supertonic") { [supertonic] in try await supertonic.prepare(voice, reporter: reporter) }
         }
-        if timing { try await timer.prepare(reporter: reporter) }
+        if timing { try await turns.take("timing") { [timer] in try await timer.prepare(reporter: reporter) } }
     }
     func sampleRate(of voice: NaturalVoice) -> Double { voice.engine == .pocket ? 24_000 : Double(Supertonic3Constants.sampleRate) }
     func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
@@ -27,6 +28,21 @@ nonisolated final class SpeechEngines: SpeechSource {
     }
     func words(in samples: [Float], sampleRate: Double) async throws -> [WordAlignment.Heard] {
         try await timer.words(in: samples, sampleRate: sampleRate)
+    }
+}
+
+/// Loading a model takes seconds. Whoever asks for it meanwhile waits and finds it ready,
+/// instead of loading it a second time.
+actor Turns {
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    func take(_ key: String, _ work: @Sendable () async throws -> Void) async throws {
+        if waiting[key] == nil { waiting[key] = [] }
+        else { await withCheckedContinuation { waiting[key]?.append($0) } }
+        defer {
+            if waiting[key]?.isEmpty == false { waiting[key]?.removeFirst().resume() } else { waiting[key] = nil }
+        }
+        try Task.checkCancellation()
+        try await work()
     }
 }
 
@@ -76,7 +92,6 @@ actor PocketEngine {
             // The Neural Engine has crashed with these models, so they stay on GPU and CPU.
             let next = PocketTtsManager(language: voice.pack, directory: SpeechEngines.directory, precision: .int8, computeUnits: .avoidNeuralEngine)
             try await next.initialize()
-            try Task.checkCancellation()
             managers[voice.pack] = next
         }
         recent.removeAll { $0 == voice.pack }; recent.append(voice.pack)
@@ -118,18 +133,17 @@ actor SupertonicEngine {
             try await Supertonic3ResourceDownloader.ensureModels(directory: SpeechEngines.directory, veVariant: Self.variant) {
                 reporter.report(.voice, $0.fractionCompleted)
             }
+            // The other voices are tiny next to the model. Take them along, so changing voices never waits.
+            for other in NaturalVoice.voices(for: voice.language) where other.engine == .supertonic && other.key != voice.key {
+                if let preset = Supertonic3Voice(name: other.key) { _ = try? await Supertonic3ResourceDownloader.downloadVoiceStyle(preset, directory: SpeechEngines.directory) }
+            }
             try Task.checkCancellation()
         }
         styles[voice.key] = try await Supertonic3ResourceDownloader.loadVoiceStyle(preset, directory: SpeechEngines.directory)
-        // The other voices are tiny next to the model. Take them along, so changing voices never waits.
-        for other in NaturalVoice.voices(for: voice.language) where other.engine == .supertonic {
-            if let preset = Supertonic3Voice(name: other.key) { _ = try await Supertonic3ResourceDownloader.downloadVoiceStyle(preset, directory: SpeechEngines.directory) }
-        }
         if manager == nil {
             reporter.report(.loading)
             let next = Supertonic3Manager(directory: SpeechEngines.directory)
             try await next.initialize()
-            try Task.checkCancellation()
             manager = next
         }
     }
@@ -168,6 +182,8 @@ nonisolated enum ClauseSplitter {
             return nil
         }
         while rest.count > limit {
+            // A space at the front would be the best place to cut again and again.
+            rest = rest.drop { $0.isWhitespace }
             let window = rest.prefix(limit)
             let end = cut(window, after: [".", "!", "?", "…"]) ?? cut(window, after: [",", ";", ":", "–", "—"])
                 ?? window.lastIndex(where: \.isWhitespace) ?? window.endIndex
@@ -187,10 +203,11 @@ actor WordTimer {
         guard recognizer == nil else { return }
         let ready = Self.isInstalled
         reporter.report(ready ? .loading : .timing)
-        let models = try await AsrModels.downloadAndLoad(to: Self.folder, version: .v3, encoderPrecision: .int8, encoderComputeUnits: .cpuAndGPU) {
+        // On the Neural Engine it's faster and leaves the GPU to Pocket. macOS compiles it once, for
+        // about 15 seconds. That happens after the download, and a voice never waits for it.
+        let models = try await AsrModels.downloadAndLoad(to: Self.folder, version: .v3, encoderPrecision: .int8, encoderComputeUnits: .cpuAndNeuralEngine) {
             if !ready { reporter.report(.timing, $0.fractionCompleted) }
         }
-        try Task.checkCancellation()
         recognizer = AsrManager(models: models)
     }
     func words(in samples: [Float], sampleRate: Double) async throws -> [WordAlignment.Heard] {

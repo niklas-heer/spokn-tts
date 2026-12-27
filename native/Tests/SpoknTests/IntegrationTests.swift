@@ -93,7 +93,7 @@ import AppKit
         let suite = "SpoknTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let source = FakeSource(); source.missing = ["marius", "cosette"]
+        let source = FakeSource(); source.missing = ["jane", "michael"]
         let output = FakeOutput()
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
@@ -103,24 +103,56 @@ import AppKit
         func eventually(_ condition: () -> Bool) async { for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }; #expect(condition()) }
         // Cancelled: nothing changes.
         source.holdsDownloads = true
-        speech.selectVoice("pocket.en.marius")
+        speech.selectVoice("pocket.en.jane")
         await eventually { speech.download?.fraction == 0.5 }
         #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "alba")
-        #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.marius" }?.progress == 0.5)
+        #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.jane" }?.progress == 0.5)
         speech.cancelDownload()
         #expect(speech.download == nil); #expect(speech.preferredVoiceID == nil)
         // Failed: the reading goes on, the reason shows, Retry tries again.
         source.holdsDownloads = false; source.failsDownloads = true
-        speech.selectVoice("pocket.en.marius")
+        speech.selectVoice("pocket.en.jane")
         await eventually { speech.playbackError != nil }
         #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "alba")
         source.failsDownloads = false
         speech.retry()
-        await eventually { speech.naturalVoice?.key == "marius" }
+        await eventually { speech.naturalVoice?.key == "jane" }
         #expect(speech.playbackError == nil); #expect(speech.download == nil)
-        #expect(speech.preferredVoiceID == "pocket.en.marius")
+        #expect(speech.preferredVoiceID == "pocket.en.jane")
         #expect(speech.state == .speaking)
+        // A later choice wins over a voice that arrives afterwards.
+        source.holdsDownloads = true
+        speech.selectVoice("pocket.en.michael")
+        await eventually { speech.download?.fraction == 0.5 }
+        speech.selectVoice("pocket.en.alba")
+        source.holdsDownloads = false
+        await eventually { speech.download == nil }
+        #expect(speech.naturalVoice?.key == "alba"); #expect(speech.preferredVoiceID == "pocket.en.alba")
+        #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.michael" }?.isReady == true)
+        // The Mac goes to sleep: pause, also twice, and also while the output refuses to go on.
+        speech.pauseForSystem(); speech.pauseForSystem()
+        #expect(speech.state == .paused); #expect(!output.playing)
+        output.refuses = true
+        speech.toggle()
+        #expect(speech.state == .paused); #expect(speech.playbackError != nil)
+        output.refuses = false
+        speech.retry()
+        #expect(speech.state == .speaking); #expect(speech.playbackError == nil)
+        // The headphones are gone.
+        await eventually { output.appended > 0 }
+        output.onDeviceLost?()
+        #expect(speech.state == .paused)
         speech.stop()
+    }
+    @Test func aVoiceThatNoLongerExistsCountsAsNoChoice() throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Spokn 0.4 offered Cosette. The licence of its recordings doesn't allow that.
+        defaults.set("pocket.en.cosette", forKey: "native.voice.en")
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: FakeSource(), output: FakeOutput()))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        #expect(speech.naturalVoice?.key == "alba")
     }
     @Test func withoutANaturalVoiceAppleReadsAndTheDownloadIsOffered() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"

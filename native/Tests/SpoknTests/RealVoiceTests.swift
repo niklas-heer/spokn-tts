@@ -33,8 +33,10 @@ import AppKit
             try await wait(60) { failure != nil || (reader.soundedAt != nil && !words.isEmpty) }
             let sound = reader.soundedAt?.timeIntervalSince(begin) ?? .infinity
             let mark = words.first?.1.timeIntervalSince(begin) ?? .infinity
-            print("REAL \(Self.language) \(label): sound \(Int(sound * 1000)) ms, first word marked \(Int(mark * 1000)) ms")
             #expect(failure == nil)
+            try #require(sound.isFinite && mark.isFinite, "\(label): no sound or no word within a minute")
+            // "Sound" is the first sample that leaves the buffer. The device adds a few milliseconds.
+            print("REAL \(Self.language) \(label): sound \(Int(sound * 1000)) ms, first word marked \(Int(mark * 1000)) ms")
             #expect(sound < limit, "\(label)")
         }
         // As at launch: the voice warms up, then somebody presses the shortcut.

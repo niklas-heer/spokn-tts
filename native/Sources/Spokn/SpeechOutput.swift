@@ -10,8 +10,12 @@ protocol SpeechOutput: AnyObject {
     var heard: Double { get }
     /// Samples that left the buffer, including those still on their way to the speaker.
     var consumed: Int { get }
+    /// How often the buffer ran empty since the last flush, also after the last word.
+    var gaps: Int { get }
     var rate: Float { get set }
     var onInterruption: (() -> Void)? { get set }
+    /// The device that was playing is gone, for example headphones.
+    var onDeviceLost: (() -> Void)? { get set }
     func open(sampleRate: Double) throws
     func append(_ samples: ArraySlice<Float>)
     func play() throws
@@ -24,12 +28,13 @@ protocol SpeechOutput: AnyObject {
 /// A single-producer ring buffer the audio thread reads. The lock is held only
 /// for index updates and one short copy; the audio thread never allocates.
 nonisolated final class SpeechRing: @unchecked Sendable {
-    struct Reading { var consumed = 0; var before = 0; var hostTime: UInt64 = 0; var playing = false; var starved = false }
+    struct Reading { var consumed = 0; var before = 0; var hostTime: UInt64 = 0; var playing = false; var starved = false; var gaps = 0 }
     private struct State {
         var read = 0, write = 0
         var before = 0
         var hostTime: UInt64 = 0
         var playing = false, starved = true
+        var gaps = 0
         var gain: Float = 0
         var tailLength = 0, tailRead = 0
     }
@@ -46,7 +51,7 @@ nonisolated final class SpeechRing: @unchecked Sendable {
     }
     deinit { storage.deallocate(); tail.deallocate() }
     var reading: Reading {
-        lock.withLockUnchecked { Reading(consumed: $0.read, before: $0.before, hostTime: $0.hostTime, playing: $0.playing, starved: $0.starved) }
+        lock.withLockUnchecked { Reading(consumed: $0.read, before: $0.before, hostTime: $0.hostTime, playing: $0.playing, starved: $0.starved, gaps: $0.gaps) }
     }
     var space: Int { lock.withLockUnchecked { capacity - ($0.write - $0.read) } }
     func write(_ samples: ArraySlice<Float>) {
@@ -65,13 +70,23 @@ nonisolated final class SpeechRing: @unchecked Sendable {
             guard state.playing != playing else { return }
             if !playing { keepTail(&state) }
             state.playing = playing; state.gain = 0
-            state.before = state.read; state.hostTime = 0
+            state.before = state.read
+            // With nothing left to render, no block will start the clock again. The last
+            // sounds are still on their way to the ear, so it has to run from here.
+            state.hostTime = playing && state.read == state.write ? mach_absolute_time() : 0
+        }
+    }
+    /// Plays again what a lost device didn't deliver. Old samples stay until they're overwritten.
+    func rewind(to position: Int) {
+        lock.withLockUnchecked { state in
+            state.read = min(state.read, max(0, position, state.write - capacity))
+            state.before = state.read; state.hostTime = 0; state.gain = 0
         }
     }
     func flush() {
         lock.withLockUnchecked { state in
             if state.playing { keepTail(&state) }
-            state.read = 0; state.write = 0; state.before = 0; state.gain = 0; state.starved = true
+            state.read = 0; state.write = 0; state.before = 0; state.gain = 0; state.starved = true; state.gaps = 0
         }
     }
     /// Copies the next few samples so a pause or jump fades out instead of clicking.
@@ -95,6 +110,7 @@ nonisolated final class SpeechRing: @unchecked Sendable {
                     output[index] = storage[(state.read + index) % capacity] * state.gain
                 }
                 state.read += filled
+                if filled < count, !state.starved { state.gaps += 1 }
                 state.starved = filled < count
                 if state.starved { state.gain = 0 }
             }
@@ -118,8 +134,11 @@ final class EngineOutput: SpeechOutput {
     private var wantsPlayback = false
     private var clock = SmoothClock()
     private var idle: Task<Void, Never>?
+    private var rebuild: Task<Void, Never>?
+    private var device: AudioDeviceID = 0
     private(set) var appended = 0
     var onInterruption: (() -> Void)?
+    var onDeviceLost: (() -> Void)?
     /// Silent output for tests that run on somebody's desk.
     let muted: Bool
     nonisolated static let isSilenced = ProcessInfo.processInfo.environment["SPOKN_SILENT"] != nil
@@ -127,10 +146,11 @@ final class EngineOutput: SpeechOutput {
     isolated deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     var consumed: Int { ring.reading.consumed }
+    var gaps: Int { ring.reading.gaps }
     var rate: Float = 1 { didSet { applyRate() } }
     var heard: Double {
         let reading = ring.reading
-        guard configured else { return 0 }
+        guard configured else { return clock.hold(0) }
         let delay = (engine.outputNode.presentationLatency + pitch.auAudioUnit.latency) * sampleRate * Double(rate)
         guard reading.playing, reading.hostTime > 0 else { return clock.hold(Double(reading.consumed) - delay) }
         let elapsed = AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: reading.hostTime)
@@ -162,6 +182,7 @@ final class EngineOutput: SpeechOutput {
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.outputChanged() }
         }
+        device = engine.outputNode.auAudioUnit.deviceID
         configured = true
     }
     nonisolated private static func source(format: AVAudioFormat, ring: SpeechRing) -> AVAudioSourceNode {
@@ -178,11 +199,23 @@ final class EngineOutput: SpeechOutput {
         pitch.bypass = rate == 1
     }
     private func outputChanged() {
-        configured = false
-        do {
-            try configure()
-            if wantsPlayback { try engine.start() }
-        } catch { wantsPlayback = false; onInterruption?() }
+        guard configured else { return }
+        // What was rendered but not heard is lost with the old device.
+        ring.rewind(to: Int(heard)); configured = false
+        // Nobody wants private text on the speakers because a headphone ran out of battery.
+        if wantsPlayback, !Self.isAlive(device) { wantsPlayback = false; ring.setPlaying(false); onDeviceLost?() }
+        // One change arrives as several notices, and the new device needs a moment.
+        rebuild?.cancel()
+        rebuild = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, self.wantsPlayback, !self.configured else { return }
+            do { try self.play() } catch { self.wantsPlayback = false; self.onInterruption?() }
+        }
+    }
+    private static func isAlive(_ device: AudioDeviceID) -> Bool {
+        var alive: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &alive) == noErr && alive != 0
     }
     func append(_ samples: ArraySlice<Float>) { ring.write(samples); appended += samples.count }
     var space: Int { ring.space }
@@ -206,7 +239,7 @@ final class EngineOutput: SpeechOutput {
     }
     func flush() { ring.flush(); appended = 0; clock = SmoothClock() }
     func close() {
-        idle?.cancel(); idle = nil
+        idle?.cancel(); idle = nil; rebuild?.cancel(); rebuild = nil
         flush(); ring.setPlaying(false)
         wantsPlayback = false
         engine.stop()

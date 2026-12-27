@@ -20,6 +20,8 @@ final class NeuralReader {
     var onSentence: ((NSRange) -> Void)?
     var onFinish: (() -> Void)?
     var onError: ((Error) -> Void)?
+    /// The device that was playing is gone. Playback stands still already.
+    var onDeviceLost: (() -> Void)?
     var rate: Float = 1 { didSet { output.rate = rate } }
 
     private struct Placement { let clip: SpeechClip; let tape: Int; let offset: Int }
@@ -42,13 +44,21 @@ final class NeuralReader {
     /// The next piece of audio to hand to the output.
     private var feed: (offset: Int, sample: Int)?
     private var paused = false
-    private var audible = false
+    private(set) var audible = false
+    /// The voice fell behind. Playback waits until there is something to say again.
+    private var refilling = false
+    /// Seconds of speech to collect before playback goes on.
+    private var needed: TimeInterval = 0
+    /// Sound counts from here on as heard, and gaps from here on as new.
+    private var silentUntil = 0, knownGaps = 0
     private var word: NSRange?
     private var sentence: NSRange?
     /// Generate at most this many seconds of listening ahead.
     private let lookahead: TimeInterval = 90
     /// Seconds of audio in the output buffer: enough to survive a busy main thread.
     private let cushion: TimeInterval = 2.5
+    /// After running dry, collect this much first: one pause is better than many.
+    private let reserve: TimeInterval = 0.8
     /// The eye needs a moment to arrive, so the mark leaves slightly early.
     private let lead: TimeInterval = 0.04
 
@@ -61,24 +71,27 @@ final class NeuralReader {
 
     init(source: any SpeechSource = SpeechEngines(), output: any SpeechOutput = EngineOutput()) {
         self.source = source; self.output = output
+        output.onDeviceLost = { [weak self] in self?.paused = true; self?.onDeviceLost?() }
         output.onInterruption = { [weak self] in self?.fail(MacIntegration.CaptureError(message: "The audio output stopped.")) }
     }
 
     func warm(_ voice: NaturalVoice) {
         guard warmup == nil, source.isInstalled(voice) else { return }
         let source = source
-        warmup = Task {
+        warmup = Task { [weak self] in
             try? await source.prepare(voice, timing: true) { _ in }
-            await Self.rehearse(voice, with: source)
+            // A real reading warms the models up just as well, and must not wait for this.
+            await Self.rehearse(voice, with: source) { self?.loop == nil }
+            self?.warmup = nil
         }
     }
     /// The first run makes macOS compile the models for this Mac, which takes seconds.
     /// Say something short and something long to nobody, before anyone listens.
-    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource) async {
+    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource, whileTrue goesOn: () -> Bool = { true }) async {
         for text in ["Hello there.", "This is a longer sentence that takes the voice about as long to say as most sentences in an article do."] {
             var audio: [Float] = []
-            guard let speech = try? await source.speak(text, voice: voice) else { return }
-            do { for try await piece in speech { audio += piece } } catch { return }
+            guard goesOn(), let speech = try? await source.speak(text, voice: voice) else { return }
+            do { for try await piece in speech { guard goesOn() else { return }; audio += piece } } catch { return }
             _ = try? await source.words(in: audio, sampleRate: source.sampleRate(of: voice))
         }
     }
@@ -98,24 +111,28 @@ final class NeuralReader {
             cancelGeneration(); library = SpeechLibrary(); retried = []
             self.document = document; self.voice = voice; timing = !preview
         }
-        failure = nil; paused = false; audible = false
+        failure = nil; paused = false; audible = false; silentUntil = 0; knownGaps = 0
+        // Fast reading empties the buffer as fast as a busy Mac fills it. Start with a little in hand.
+        needed = rate > 1 ? 0.3 * Double(rate) : 0; refilling = needed > 0
         seekFeed(to: offset)
         do {
             try output.open(sampleRate: source.sampleRate(of: voice))
             output.rate = rate
-            try output.play()
+            if !refilling { try output.play() }
         } catch { fail(error); return }
         // Finished speech plays right away, whatever the models are busy with.
         fill()
+        watchBuffer(document)
         let identity = session
         loop = Task { [weak self] in
-            await self?.warmup?.value
             await self?.run(identity)
+            if self?.session == identity { self?.loop = nil }
         }
     }
     func pause() { paused = true; output.pause() }
     func resume() {
         paused = false
+        if refilling { return }
         do { try output.play() } catch { fail(error) }
     }
     func stop() { halt(); cancelGeneration(); output.pause() }
@@ -149,9 +166,10 @@ final class NeuralReader {
     }
 
     private func run(_ identity: UUID) async {
-        guard let voice, let document else { return }
+        guard session == identity, let voice, let document else { return }
         do {
-            try await source.prepare(voice, timing: timing) { _ in }
+            // The voice alone is enough to start. The word timer loads while it speaks.
+            try await source.prepare(voice, timing: false) { _ in }
             while !Task.isCancelled, session == identity {
                 if let failure { throw failure }
                 generateAhead(document, voice: voice)
@@ -196,7 +214,11 @@ final class NeuralReader {
             do { try await self.generate(clip, voice: voice) }
             catch is CancellationError { }
             catch { if !Task.isCancelled { self.failure = error } }
-            if self.generation?.clip === clip { self.generation = nil }
+            if self.generation?.clip === clip {
+                self.generation = nil
+                // Nobody will finish it, and Retry must not wait for it.
+                if !clip.complete { self.library.remove(clip) }
+            }
         }
         generation = (clip, task)
     }
@@ -235,7 +257,9 @@ final class NeuralReader {
     private func time(_ clip: SpeechClip, final: Bool) async {
         guard !clip.timed.isInfinite, library.clip(at: clip.range.location) === clip else { return }
         let samples = clip.samples, rate = clip.sampleRate
-        guard !samples.isEmpty, let heard = try? await source.words(in: samples, sampleRate: rate) else { return }
+        guard !samples.isEmpty, let voice else { return }
+        try? await source.prepare(voice, timing: true) { _ in }
+        guard let heard = try? await source.words(in: samples, sampleRate: rate) else { return }
         // A final pass may have finished first.
         guard !clip.timed.isInfinite else { return }
         let duration = Double(samples.count) / rate
@@ -269,21 +293,35 @@ final class NeuralReader {
         }
     }
     private func followAlong(_ document: ReadingDocument) {
+        // Late word times must not move the marks of a reading that stands still.
+        guard !paused else { return }
+        watchBuffer(document)
         let heard = output.heard
-        let sounding = output.consumed > 0
-        if sounding, !audible {
-            audible = true; soundedAt = Date(); onWaiting?(false)
-        } else if !paused, audible, output.appended == output.consumed, !isFed(document) {
-            // The voice fell behind. Say so instead of standing still.
-            audible = false; underruns += 1; onWaiting?(true)
-        }
         while tape.count > 1, Double(tape[1].tape) <= heard { tape.removeFirst() }
-        guard timing, sounding, let place = tape.first else { return }
+        guard timing, output.consumed > 0, let place = tape.first else { return }
         let time = (Double(place.offset) + max(0, heard - Double(place.tape))) / place.clip.sampleRate + lead * Double(rate)
         let current = place.clip.word(at: time)?.range
         let anchor = current ?? NSRange(location: word.map { NSLocationInRange($0.location, place.clip.range) ? $0.location : place.clip.range.location } ?? place.clip.range.location, length: 1)
         if let next = document.sentence(containing: anchor), next != sentence { sentence = next; onSentence?(next) }
         if current != word { word = current; onWord?(current) }
+    }
+    private func watchBuffer(_ document: ReadingDocument) {
+        let queued = Double(output.appended - output.consumed) / (tape.last?.clip.sampleRate ?? 1)
+        if refilling {
+            guard isFed(document) || queued >= needed else { return }
+            refilling = false
+            do { try output.play() } catch { fail(error); return }
+        } else if output.gaps > knownGaps, !isFed(document) {
+            underruns += output.gaps - knownGaps
+            if queued < reserve / 2 {
+                refilling = true; needed = reserve * Double(max(1, rate)); audible = false; silentUntil = output.consumed
+                output.pause(); onWaiting?(true)
+            }
+        }
+        knownGaps = output.gaps
+        if !audible, !refilling, output.consumed > silentUntil {
+            audible = true; soundedAt = soundedAt ?? Date(); onWaiting?(false)
+        }
     }
     private func isFed(_ document: ReadingDocument) -> Bool { (feed?.offset ?? 0) >= document.utf16Count }
     private func isFinished(_ document: ReadingDocument) -> Bool {

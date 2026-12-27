@@ -40,14 +40,16 @@ final class SpeechClip {
     /// Where to start playing for a position in the text, or nil when that part isn't ready.
     func time(for offset: Int) -> TimeInterval? {
         guard NSLocationInRange(offset, range) else { return nil }
+        // After a word the recognizer missed, starting a word or two early is fine.
+        // Farther back would sound like a wrong jump: better say it again from there.
+        let near = 24
         if offset == range.location { return 0 }
-        if let word = words.last(where: { $0.range.location <= offset }) {
-            // A recognizer miss is fine in finished audio: start at the word before it.
-            let covered = NSLocationInRange(offset, word.range) || word.range.location == offset
-            if covered || complete || words.last != word { return max(0, word.start - 0.03) }
-            return nil
+        guard let word = words.last(where: { $0.range.location <= offset }) else {
+            return (complete || !words.isEmpty) && offset - range.location <= near ? 0 : nil
         }
-        return complete || !words.isEmpty ? 0 : nil
+        let covered = NSLocationInRange(offset, word.range)
+        guard covered || (complete || words.last != word) && offset - NSMaxRange(word.range) <= near else { return nil }
+        return max(0, word.start - 0.03)
     }
 }
 

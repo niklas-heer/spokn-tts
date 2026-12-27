@@ -13,8 +13,9 @@ import AppKit
     /// The natural voice in use. Without a choice by the reader, the best installed one.
     var naturalVoice: NaturalVoice? {
         let ready = naturalVoices.filter { installed.contains($0.identifier) }
-        guard let preferredVoiceID else { return ready.first }
-        return ready.first { $0.identifier == preferredVoiceID }
+        // Somebody who chose an Apple voice gets it. A choice that no longer exists counts as none.
+        guard !matchingVoices.contains(where: { $0.identifier == preferredVoiceID }) else { return nil }
+        return ready.first { $0.identifier == preferredVoiceID } ?? ready.first
     }
     var activeVoiceName: String { naturalVoice?.name ?? selectedVoice.map(Self.shortName) ?? "No voice" }
     var canSpeak: Bool { naturalVoice != nil || selectedVoice != nil }
@@ -28,7 +29,7 @@ import AppKit
     struct Problem: Equatable { let summary: String; let detail: String }
     private(set) var playbackError: Problem?
     /// A voice on its way. The current voice keeps reading until it's here.
-    struct Download { let voice: NaturalVoice; var preparation: SpeechPreparation; var title: String { preparation.title(for: voice) }; var fraction: Double? { preparation.fraction } }
+    struct Download { let id = UUID(); let voice: NaturalVoice; var preparation: SpeechPreparation; var isWanted = true; var title: String { preparation.title(for: voice) }; var fraction: Double? { preparation.fraction } }
     private(set) var download: Download?
     private var downloadTask: Task<Void, Never>?
     private var failedDownload: NaturalVoice?
@@ -66,6 +67,8 @@ import AppKit
     func selectVoice(_ identifier: String?) {
         if let voice = naturalVoices.first(where: { $0.identifier == identifier }), !installed.contains(voice.identifier) { fetch(voice); return }
         guard identifier == nil || matchingVoices.contains(where: { $0.identifier == identifier }) || naturalVoices.contains(where: { $0.identifier == identifier }) else { return }
+        // A later choice wins over a voice that is still on its way.
+        download?.isWanted = false
         use(identifier, language: document.language)
     }
     private func use(_ identifier: String?, language: String) {
@@ -132,23 +135,25 @@ import AppKit
 
     // MARK: Downloads
     private func fetch(_ voice: NaturalVoice) {
-        if download?.voice.identifier == voice.identifier { return }
+        if download?.voice.identifier == voice.identifier { download?.isWanted = true; return }
         downloadTask?.cancel(); playbackError = nil; failedDownload = nil
-        download = Download(voice: voice, preparation: SpeechPreparation(stage: .voice))
+        let next = Download(voice: voice, preparation: SpeechPreparation(stage: .voice)), id = next.id
+        download = next
         let language = document.language
         let report: @Sendable (SpeechPreparation) -> Void = { [weak self] preparation in
             Task { @MainActor in
-                guard let self, self.download?.voice.identifier == voice.identifier else { return }
+                guard let self, self.download?.id == id else { return }
                 self.download?.preparation = preparation; self.onChange?()
             }
         }
         downloadTask = Task { [weak self, neural] in
             do {
                 try await neural.fetch(voice, progress: report)
-                guard !Task.isCancelled, let self else { return }
-                self.download = nil; self.findVoices(); self.use(voice.identifier, language: language)
+                guard !Task.isCancelled, let self, let download = self.download, download.id == id else { return }
+                self.download = nil
+                if download.isWanted { self.findVoices(); self.use(voice.identifier, language: language) } else { self.refreshVoices() }
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.download?.id == id else { return }
                 self.download = nil; self.failedDownload = voice
                 self.playbackError = Problem(summary: "\(voice.name) couldn’t be downloaded.", detail: error.localizedDescription)
                 self.onChange?()
@@ -195,6 +200,7 @@ import AppKit
             else { self.state = .finished }
             self.onChange?()
         }
+        neural.onDeviceLost = { [weak self] in self?.pauseForSystem() }
         neural.onError = { [weak self] error in
             guard let self else { return }
             self.failPlayback("\(self.activeVoiceName) stopped.", detail: error.localizedDescription)
@@ -211,7 +217,16 @@ import AppKit
         let language = preferences.string(forKey: "native.lastNaturalLanguage") ?? preferences.string(forKey: "native.lastPocketLanguage") ?? Locale.current.language.languageCode?.identifier ?? "en"
         let ready = NaturalVoice.voices(for: language).filter(neural.isInstalled)
         let identifier = preferences.string(forKey: "native.voice.\(language)")
-        if let voice = identifier == nil ? ready.first : ready.first(where: { $0.identifier == identifier }) { neural.warm(voice) }
+        if let identifier, AVSpeechSynthesisVoice(identifier: identifier) != nil { return }
+        if let voice = ready.first(where: { $0.identifier == identifier }) ?? ready.first { neural.warm(voice) }
+    }
+    /// The Mac goes to sleep or the headphones are gone: whatever plays or is about to, stands still.
+    func pauseForSystem() {
+        guard state == .speaking else { return }
+        toggle()
+        // An Apple voice that hasn't started can't be paused. It starts again from here.
+        guard state == .speaking else { return }
+        invalidateUtterance(); restartOnResume = true; state = .paused; onChange?()
     }
     func toggle() {
         if isPreviewing {
@@ -220,11 +235,15 @@ import AppKit
         }
         switch state {
         case .speaking:
-            if naturalVoice != nil { neural.pause(); state = .paused; onChange?(); return }
+            if naturalVoice != nil { neural.pause(); isStarting = false; state = .paused; onChange?(); return }
             if synthesizer.pauseSpeaking(at: .immediate) { confirmedPlayback(); state = .paused; onChange?() }
         case .paused:
             if restartOnResume { start(at: cursor.restartOffset) }
-            else if naturalVoice != nil { neural.resume(); state = .speaking; onChange?() }
+            else if naturalVoice != nil {
+                // A device that refuses reports it right here, so the state has to be set before.
+                state = .speaking; isStarting = !neural.audible
+                neural.resume(); onChange?()
+            }
             else if synthesizer.continueSpeaking() { state = .speaking; onChange?() }
         case .idle: start(at: cursor.restartOffset)
         case .finished: start(at: 0)
