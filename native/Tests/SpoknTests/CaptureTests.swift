@@ -86,6 +86,27 @@ import AppKit
         }
     }
 
+    @Test func whatTheUserCopiesIsNotReadAsTheSelection() async throws {
+        try await withBoard { board in
+            var keys = false
+            let content = try await MacIntegration.copySelection(from: board, userCopies: { keys }) { keys = true; write("Mine", to: board) }
+            #expect(content == nil)
+            #expect(board.string(forType: .string) == "Mine")
+        }
+    }
+    @Test func aCopyFromTheMenuAfterEscapeStays() async throws {
+        try await withBoard { board in
+            var sent = false
+            let task = Task { try await MacIntegration.copySelection(from: board) { sent = true; write("Selection", to: board) }?.string }
+            while !sent { await Task.yield() }
+            task.cancel()
+            try await Task.sleep(for: .milliseconds(35)); write("Menu", to: board)
+            _ = await task.result
+            // Either the cleanup was done before the copy, or it noticed it.
+            #expect(board.string(forType: .string) == "Menu")
+        }
+    }
+
     // MARK: Only the newest request arrives
     private final class Inbox { var texts: [String] = []; var failures = 0 }
     private func integration() -> (MacIntegration, Inbox) {

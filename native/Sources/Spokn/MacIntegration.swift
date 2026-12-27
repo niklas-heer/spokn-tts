@@ -202,9 +202,12 @@ final class MacIntegration {
             // Copy may publish multiple formats in successive writes.
             await uninterruptedSleep(50)
             userCopied = userCopied || userCopies()
-            consumed = board.changeCount
-            guard consumed == changed else { continue }
+            // What the user copied is neither ours to replace nor the selection they asked for.
+            if userCopied { try Task.checkCancellation(); return nil }
+            // After Escape nobody waits for the rest. A second change may be the user's, so it stays.
+            consumed = Task.isCancelled ? changed : board.changeCount
             try Task.checkCancellation()
+            guard consumed == changed else { continue }
             return clipboard(from: board)?.content
         }
         try Task.checkCancellation()
