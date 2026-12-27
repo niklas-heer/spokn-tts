@@ -20,6 +20,78 @@ nonisolated struct SpokenText: Sendable, Equatable {
         // Punctuation without a word would make the voice invent something.
         text = writer.words.isEmpty ? "" : String(String.UnicodeScalarView(writer.out))
     }
+
+    /// The words of a displayed text, cut where the voice cuts them: "⌘⇧S" and "$5.50" are one place each.
+    ///
+    /// `tokens` are the words a tokenizer finds. They stay in ordinary prose. Only around symbols, digits and
+    /// abbreviations does the voice's own reading count, so a long article costs no more than its numbers.
+    static func words(in source: String, language: String, tokens: [NSRange]) -> [NSRange] {
+        let vocabulary = SpeechVocabulary.of(language)
+        guard vocabulary.expands else { return tokens }
+        let text = source as NSString
+        var result: [NSRange] = [], next = 0
+        for window in SpeechWindows.find(in: Array(source.utf16), vocabulary) {
+            while next < tokens.count, NSMaxRange(tokens[next]) <= window.lowerBound { result.append(tokens[next]); next += 1 }
+            while next < tokens.count, tokens[next].location < window.upperBound { next += 1 }
+            let spoken = SpokenText(text.substring(with: NSRange(window)), language: language)
+            for word in spoken.words {
+                let place = NSRange(location: window.lowerBound + word.source.location, length: word.source.length)
+                if let last = result.last, place.location < NSMaxRange(last) { continue }
+                result.append(place)
+            }
+        }
+        return result + tokens[next...]
+    }
+}
+
+/// Finds the parts of a text where the voice may say something else than what is written.
+nonisolated private enum SpeechWindows {
+    /// Every rule of the writer looks less far than this. Longer things, such as addresses, have no spaces.
+    private static let reach = 48
+
+    static func find(in units: [UInt16], _ vocabulary: SpeechVocabulary) -> [Range<Int>] {
+        var windows: [Range<Int>] = [], covered = 0
+        // Letters since the last other character, for "usw." and "z. B."
+        var run = 0
+        for index in units.indices {
+            let unit = units[index]
+            let isLetter = (97...122).contains(unit | 0x20) || (0xC0...0x24F).contains(unit)
+            defer { run = isLetter ? run + 1 : 0 }
+            guard index >= covered, isTrigger(index, units, run: run, vocabulary) else { continue }
+            var start = max(windows.last?.upperBound ?? 0, index - reach), end = min(units.count, index + reach)
+            while start > windows.last?.upperBound ?? 0, !isSpace(units[start - 1]) { start -= 1 }
+            while end < units.count, !isSpace(units[end]) { end += 1 }
+            // Triggers up to here are far enough from the end of this window.
+            covered = end == units.count ? end : max(index + 1, end - reach)
+            if let last = windows.last, start <= last.upperBound + reach { windows[windows.count - 1] = last.lowerBound..<end } else { windows.append(start..<end) }
+        }
+        return windows
+    }
+    private static func isSpace(_ unit: UInt16) -> Bool { unit == 32 || (9...13).contains(unit) || unit == 0x2028 || unit == 0x2029 }
+    private static let ascii: [Bool] = {
+        var table = Array(repeating: false, count: 128)
+        for unit in "0123456789$%&@#/+=<>~^".utf16 { table[Int(unit)] = true }
+        return table
+    }()
+    private static func isTrigger(_ index: Int, _ units: [UInt16], run: Int, _ vocabulary: SpeechVocabulary) -> Bool {
+        let unit = units[index]
+        func isUpper(_ index: Int) -> Bool { index < units.count && (65...90).contains(units[index]) }
+        if unit < 128 {
+            if ascii[Int(unit)] { return true }
+            // "Cmd-P" and "fooBar"
+            if unit == 45 || (97...122).contains(unit) { return isUpper(index + 1) }
+            guard unit == 46 else { return false }
+            if index + 1 < units.count, (97...122).contains(units[index + 1] | 0x20) { return true }
+            return run > 0 && run <= 6 && vocabulary.abbreviationEnds.contains(String(decoding: units[index - run..<index], as: UTF16.self))
+        }
+        // Soft hyphens and characters without a width split a word for the tokenizer, not for the voice.
+        if unit == 0xAD || (0x200B...0x200D).contains(unit) || unit == 0x2060 || unit == 0xFEFF { return true }
+        // Letters, quotes, dashes and bullets are said as written, or not at all.
+        if (0xC0...0x24F).contains(unit), unit != 0xD7, unit != 0xF7 { return false }
+        if (0x2010...0x2027).contains(unit) || (0xD800...0xDFFF).contains(unit) || unit == 0xA0 { return false }
+        guard let scalar = Unicode.Scalar(unit) else { return false }
+        return scalar == "§" || scalar == "‰" || Kind.of(scalar) == .symbol
+    }
 }
 
 // MARK: - Characters
@@ -163,7 +235,15 @@ nonisolated private struct SpeechVocabulary: Sendable {
     var units: [String: Unit] = [:]
     var money: [String: Money] = [:]
     var magnitudes: [String: String] = [:]
-    var abbreviations: [Unicode.Scalar: [Abbreviation]] = [:]
+    var abbreviations: [Unicode.Scalar: [Abbreviation]] = [:] {
+        didSet {
+            abbreviationEnds = Set(abbreviations.values.joined().compactMap {
+                String(String.UnicodeScalarView($0.written)).split { $0 == "." || $0 == " " }.last.map(String.init)
+            })
+        }
+    }
+    /// The last word of every abbreviation, without its period.
+    private(set) var abbreviationEnds: Set<String> = []
     var keys: [Unicode.Scalar: String] = [:]
     var keyNames: [String: String] = [:]
     var fractions: [String: String] = [:]

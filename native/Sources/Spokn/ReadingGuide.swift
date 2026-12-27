@@ -43,10 +43,19 @@ nonisolated final class ReadingLayoutManager: NSLayoutManager {
                 let font = value as? NSFont ?? .systemFont(ofSize: 20)
                 top = max(top, font.capHeight); bottom = max(bottom, -font.descender)
             }
-            boxes.append(NSRect(x: horizontal.minX - 3, y: baseline - top - 4,
-                                width: horizontal.width + 6, height: top + bottom + 7))
+            let left = self.overhang(besides: trimmed.location - 1, at: trimmed.location, in: storage)
+            let right = self.overhang(besides: NSMaxRange(trimmed), at: NSMaxRange(trimmed) - 1, in: storage)
+            boxes.append(NSRect(x: horizontal.minX - left, y: baseline - top - 4,
+                                width: horizontal.width + left + right, height: top + bottom + 7))
         }
         return boxes
+    }
+    /// A mark may use a third of the space beside it, and next to nothing beside a comma. Otherwise
+    /// it seems to belong to the neighbour.
+    private func overhang(besides neighbour: Int, at edge: Int, in storage: NSTextStorage) -> CGFloat {
+        let text = storage.string as NSString
+        if neighbour >= 0, neighbour < text.length, let scalar = Unicode.Scalar(text.character(at: neighbour)), !CharacterSet.whitespacesAndNewlines.contains(scalar) { return 0.5 }
+        return min(2, ((storage.attribute(.font, at: edge, effectiveRange: nil) as? NSFont)?.pointSize ?? 20) * 0.095)
     }
     /// Inline code and marked phrases hug the type with soft corners, like in a browser.
     override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
@@ -57,11 +66,11 @@ nonisolated final class ReadingLayoutManager: NSLayoutManager {
         let origin = MainActor.assumeIsolated { view.textContainerOrigin }
         color.setFill()
         for rect in highlightRects(for: range) {
-            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0).offsetBy(dx: origin.x, dy: origin.y), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: 4, yRadius: 4).fill()
         }
     }
-    /// Tints lie under everything the source brought along, so code boxes, table cells and
-    /// the selection stay as they are.
+    /// Tints lie under what the source brought along, so table cells, coloured phrases and the
+    /// selection stay as they are. A code box paints them again on its own fill.
     func drawTints(at origin: NSPoint) {
         func shape(_ rect: NSRect, _ radius: CGFloat) -> NSBezierPath {
             NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: radius, yRadius: radius)
@@ -92,8 +101,9 @@ nonisolated final class ReadingLayoutManager: NSLayoutManager {
         guard marks.outlined || marks.waiting else { return }
         Palette.accent.withAlphaComponent(marks.waiting ? 0.75 : 1).setStroke()
         for rect in marks.word {
-            let line = NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.75, dy: 0.75), xRadius: 5, yRadius: 5)
-            line.lineWidth = marks.waiting ? 1.5 : 2; line.stroke()
+            let line = NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: 0.75), xRadius: 5, yRadius: 5)
+            // Centred on the edge: any further in, it would cut into the last letter.
+            line.lineWidth = 1.5; line.stroke()
         }
     }
     /// A bar beside the sentence. For a long sentence it stays with the current line.
@@ -119,6 +129,9 @@ final class ReadingGuide: NSObject {
     private var travel: Travel?
     private var lastWord: CFTimeInterval = 0
     private var pace: [CFTimeInterval] = []
+    /// Where the voice is, also between two words.
+    private var currentLine: NSRect?
+    private var shownDirection = 0
     private var ownScroll = false
     /// False once the reader scrolls away. The page then stays where they put it.
     private(set) var isFollowing = true { didSet { if isFollowing != oldValue { onFollowChange?() } } }
@@ -126,6 +139,7 @@ final class ReadingGuide: NSObject {
     /// Set while the page is laid out again, so a moved page isn't taken for scrolling.
     var isAdjusting = false
     var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var rate: () -> Float = { 1 }
 
     private struct Glide { let from: NSRect, to: NSRect; let start, duration: CFTimeInterval }
     private struct Travel { let from, to: CGFloat; let start, duration: CFTimeInterval }
@@ -135,8 +149,11 @@ final class ReadingGuide: NSObject {
         super.init()
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(pageMoved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
-    isolated deinit { link?.invalidate(); NotificationCenter.default.removeObserver(self) }
+    isolated deinit {
+        link?.invalidate(); NotificationCenter.default.removeObserver(self); NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
 
     // MARK: Marks
     func mark(sentence: NSRange?) {
@@ -144,6 +161,7 @@ final class ReadingGuide: NSObject {
         redraw { layout.sentence = sentence; layout.marks.sentence = sentence.map(layout.highlightRects) ?? [] }
         layout.marks.sentenceAlpha = 1
         if sentence != nil, !reducesMotion(), wordTime > 0.16 { layout.marks.sentenceAlpha = 0; startFade(sentence: true, word: false) }
+        voiceMoved(to: layout.marks.sentence.first)
     }
     func mark(word: NSRange?, waiting: Bool = false) {
         let now = CACurrentMediaTime()
@@ -152,7 +170,11 @@ final class ReadingGuide: NSObject {
             redraw { layout.word = nil; layout.marks.word = [] }
             return
         }
-        if word == layout.word, waiting == layout.marks.waiting { return }
+        if word == layout.word, waiting == layout.marks.waiting {
+            // A jump to the word that is already marked still has to show it.
+            if let currentLine { follow(currentLine) }
+            return
+        }
         if !waiting, layout.word != nil {
             pace.append(min(1, now - lastWord)); if pace.count > 4 { pace.removeFirst() }
         }
@@ -175,9 +197,14 @@ final class ReadingGuide: NSObject {
             }
             if !still { layout.marks.wordAlpha = 0.75; startFade(sentence: false, word: true) }
         }
-        if let line = target.first { follow(line) }
+        if let line = target.first { voiceMoved(to: line); follow(line) }
     }
-    func clear() { mark(word: nil); mark(sentence: nil); pace = []; travel = nil }
+    func clear() { mark(word: nil); mark(sentence: nil); pace = []; travel = nil; voiceMoved(to: nil) }
+    private func voiceMoved(to line: NSRect?) {
+        currentLine = line
+        if !isFollowing, currentLineDirection != shownDirection { directionChanged() }
+    }
+    private func directionChanged() { shownDirection = currentLineDirection; onFollowChange?() }
     /// The typical time a word lasts. Fast speech gets no movement: the eye needs the rest.
     private var wordTime: CFTimeInterval { pace.isEmpty ? 0.3 : pace.sorted()[pace.count / 2] }
 
@@ -188,17 +215,23 @@ final class ReadingGuide: NSObject {
         layout.marks.word = layout.word.map(layout.highlightRects) ?? []
         if let word = layout.word { layout.marks.outlined = needsOutline(word) }
         layout.marks.sentenceAlpha = 1; layout.marks.wordAlpha = 1
+        voiceMoved(to: layout.marks.word.first ?? layout.marks.sentence.first)
         text.needsDisplay = true
     }
+    /// A fill is only for words that stay readable on it, in every colour they have, and only
+    /// where the source has no colour of its own behind them.
     private func needsOutline(_ word: NSRange) -> Bool {
         guard let storage = text.textStorage, NSMaxRange(word) <= storage.length, word.length > 0 else { return false }
-        if storage.attribute(.backgroundColor, at: word.location, effectiveRange: nil) != nil { return true }
-        let paragraph = storage.attribute(.paragraphStyle, at: word.location, effectiveRange: nil) as? NSParagraphStyle
-        if paragraph?.textBlocks.contains(where: { $0.backgroundColor != nil }) == true { return true }
-        guard let ink = storage.attribute(.foregroundColor, at: word.location, effectiveRange: nil) as? NSColor else { return false }
-        var readable = true
-        text.effectiveAppearance.performAsCurrentDrawingAppearance { readable = Palette.contrast(ink, Palette.word) >= 4.5 }
-        return !readable
+        var outline = false
+        text.effectiveAppearance.performAsCurrentDrawingAppearance {
+            storage.enumerateAttributes(in: word) { attributes, _, stop in
+                let blocks = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
+                let ink = attributes[.foregroundColor] as? NSColor
+                guard attributes[.backgroundColor] != nil || blocks.contains(where: { $0.backgroundColor != nil }) || ink.map({ Palette.contrast($0, Palette.word) < 4.5 }) == true else { return }
+                outline = true; stop.pointee = true
+            }
+        }
+        return outline
     }
     private func redraw(_ change: () -> Void) {
         let before = dirtyArea; change(); let after = dirtyArea
@@ -212,13 +245,14 @@ final class ReadingGuide: NSObject {
     }
 
     // MARK: Following
-    func resumeFollowing() {
+    /// Without `reveal`, the page waits for the place the voice jumps to.
+    func resumeFollowing(reveal: Bool = true) {
         isFollowing = true
-        if let line = layout.word.flatMap({ layout.highlightRects(for: $0).first }) ?? layout.marks.sentence.first { follow(line) }
+        if reveal, let currentLine { follow(currentLine) }
     }
     /// 1 when the current line is below the visible page, -1 above, 0 on it.
     var currentLineDirection: Int {
-        guard let line = layout.marks.word.first ?? layout.marks.sentence.first else { return 0 }
+        guard let line = currentLine else { return 0 }
         let y = line.midY + text.textContainerOrigin.y, page = scroll.contentView.bounds
         return y < page.minY ? -1 : y > page.maxY ? 1 : 0
     }
@@ -231,8 +265,9 @@ final class ReadingGuide: NSObject {
         guard y < current + height * 0.28 || y > current + height * 0.58 else { return }
         let target = min(max(0, y - height * 0.40), max(0, text.frame.height - height)).rounded()
         guard abs(target - current) > 1 else { return }
-        if reducesMotion() || abs(target - page.minY) > height * 0.9 { travel = nil; move(to: target); return }
-        travel = Travel(from: page.minY, to: target, start: CACurrentMediaTime(), duration: wordTime < 0.2 ? 0.18 : 0.28)
+        // Over a longer way the eye finds the line faster on a page that stands still.
+        if reducesMotion() || abs(target - page.minY) > height * 0.45 { travel = nil; move(to: target); return }
+        travel = Travel(from: page.minY, to: target, start: CACurrentMediaTime(), duration: rate() >= 1.5 ? 0.14 : 0.19)
         run()
     }
     func scrollToTop() { travel = nil; isFollowing = true; move(to: 0) }
@@ -243,7 +278,7 @@ final class ReadingGuide: NSObject {
     }
     @objc private func pageMoved() {
         guard !ownScroll, !isAdjusting, text.window?.inLiveResize != true, layout.word != nil || layout.sentence != nil else { return }
-        travel = nil; isFollowing = false; onFollowChange?()
+        travel = nil; isFollowing = false; directionChanged()
     }
 
     // MARK: Motion
@@ -259,6 +294,12 @@ final class ReadingGuide: NSObject {
         }
         link?.isPaused = false
         if text.window == nil { settle() }
+    }
+    var isMoving: Bool { glide != nil || fade != nil || travel != nil }
+    var scrollTime: CFTimeInterval? { travel?.duration }
+    @objc private func displayOptionsChanged() {
+        if reducesMotion() { settle() }
+        text.needsDisplay = true
     }
     /// Finishes every movement at once, for a hidden panel and for pictures of it.
     func settle() { step(at: .infinity) }
@@ -287,7 +328,7 @@ final class ReadingGuide: NSObject {
             move(to: travel.from + (travel.to - travel.from) * part)
             if part >= 1 { self.travel = nil }
         }
-        if glide == nil, fade == nil, travel == nil { link?.isPaused = true }
+        if !isMoving { link?.isPaused = true }
     }
 }
 

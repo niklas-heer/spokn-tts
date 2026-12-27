@@ -84,12 +84,13 @@ enum CopiedText {
         return all
     }
     private func layout(_ text: NSAttributedString, dark: Bool = false) -> NSTextView {
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 716, height: 100))
+        let storage = NSTextStorage(), manager = ReadingLayoutManager(), container = NSTextContainer(size: NSSize(width: 660, height: CGFloat.greatestFiniteMagnitude))
+        storage.addLayoutManager(manager); manager.addTextContainer(container); container.widthTracksTextView = true; container.lineFragmentPadding = 0
+        let view = ReadingTextView(frame: NSRect(x: 0, y: 0, width: 716, height: 100), textContainer: container)
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.textContainerInset = NSSize(width: 28, height: 16)
-        view.backgroundColor = ReadingAppearance.surface(dark: dark).nsColor
+        view.drawsBackground = false
         view.linkTextAttributes = [:]
-        let manager = view.layoutManager!
         view.textStorage!.setAttributedString(text)
         manager.ensureLayout(for: view.textContainer!)
         view.setFrameSize(NSSize(width: 716, height: manager.usedRect(for: view.textContainer!).height + 32))
@@ -135,6 +136,15 @@ enum CopiedText {
         #expect(try color("def", in: text) == InkColor(hex: 0x569CD6))
         #expect(try color("return", in: text) == InkColor(hex: 0xC586C0))
         #expect(try (attribute(.font, of: "def", in: text) as NSFont).familyName == "Menlo")
+    }
+    /// One font, one colour, and the line breaks that make it code.
+    @Test func codeInOneColorIsNotMarkdown() throws {
+        let code = "# Greets one person\ndef greet(name):\n    return name\n\n- not a list\n* **nor** this"
+        #expect(try html("<pre style='font-family: Menlo; font-size: 12px; color: #000'>\(code)</pre>").string == code)
+        let menlo = NSAttributedString(string: code, attributes: [.font: try #require(NSFont(name: "Menlo", size: 12))])
+        let data = try #require(menlo.rtf(from: NSRange(location: 0, length: menlo.length)))
+        #expect(TextFormatting.prepare(try #require(TextFormatting.richText(data, type: .rtf))).string == code)
+        #expect(TextFormatting.prepare(NSAttributedString(string: "# Title\n\nWords")).string == "Title\nWords", "Plain text is still Markdown")
     }
     @Test func documentCopyKeepsPointSizesAndAlignment() throws {
         let text = try html(CopiedText.googleDocs)
@@ -289,6 +299,9 @@ enum CopiedText {
                             let back = ((attributes[.backgroundColor] as? NSColor) ?? box).flatMap { InkColor($0) } ?? surface
                             guard let color = (attributes[.foregroundColor] as? NSColor).flatMap({ InkColor($0) }) else { Issue.record("No colour in \(name)"); return }
                             #expect(color.over(back).contrast(with: back) >= 4.5, "\(name), dark \(dark): \((shown.string as NSString).substring(with: range))")
+                            // The sentence that is spoken lies on a tint, also inside a code box.
+                            guard attributes[.backgroundColor] == nil, let sentence = InkColor(Palette.sentence) else { return }
+                            #expect(color.over(sentence).contrast(with: sentence) >= 4.5, "\(name), dark \(dark), while spoken: \((shown.string as NSString).substring(with: range))")
                         }
                     }
                 }
@@ -342,6 +355,45 @@ enum CopiedText {
             }
         }
     }
+    @Test func picturesFitTheColumn() throws {
+        let png = try Self.picture(width: 1_200, height: 300).base64EncodedString(), image = "<img src='data:image/png;base64,\(png)'>"
+        let text = try html("<p>Before</p><p>\(image)</p><ul><li>\(image)</li></ul><blockquote>\(image)</blockquote><table><tr><td>One</td><td>\(image)</td></tr><tr><td>Two</td><td>Three</td></tr></table>")
+        for zoom in [1, 2] as [CGFloat] {
+            let view = layout(ReadingAppearance.display(text, dark: false, zoom: zoom))
+            let manager = try #require(view.layoutManager), container = try #require(view.textContainer)
+            // The same page, as wide as the panel and then as narrow as it gets.
+            for width in [716, 428, 716] as [CGFloat] {
+                view.setFrameSize(NSSize(width: width, height: view.frame.height)); manager.ensureLayout(for: container)
+                var sizes: [NSSize] = []
+                for index in 0..<(text.string as NSString).length where (text.string as NSString).character(at: index) == 0xFFFC {
+                    let glyph = manager.glyphIndexForCharacter(at: index), size = manager.attachmentSize(forGlyphAt: glyph)
+                    let left = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + manager.location(forGlyphAt: glyph).x
+                    sizes.append(size)
+                    #expect(left + size.width <= width - 56 + 1, "Zoom \(zoom), \(width): picture \(sizes.count) ends at \(left + size.width)")
+                    #expect(abs(size.width / size.height - 4) < 0.05, "It keeps its shape: \(size)")
+                }
+                #expect(sizes.count == 4)
+                #expect(abs(sizes[0].width - (width - 56)) < 1, "A large picture uses the whole column")
+            }
+        }
+    }
+    @Test func tablesHaveAllFourEdges() throws {
+        let view = layout(ReadingAppearance.display(try html("<table><tr><td>One</td><td>Two</td></tr><tr><td>Three</td><td>Four</td></tr></table>"), dark: false))
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        // Between the text of the first row and its lower edge, only the upright lines have a colour.
+        let drawn = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: Int(22 * scale))?.alphaComponent ?? 0) > 0.1 }.map { CGFloat($0) / scale }
+        #expect(drawn.contains { abs($0 - 28) < 2 } && drawn.contains { abs($0 - 686) < 3 }, "Lines at \(drawn)")
+    }
+    /// Empty pictures pack well: a few kilobytes on the clipboard, ten megabytes each on the page.
+    @Test func unpackedPicturesHaveALimit() throws {
+        let png = try Self.picture(width: 1_600, height: 1_600).base64EncodedString()
+        let text = try html("<p>" + String(repeating: "<img alt='large' src='data:image/png;base64,\(png)'> ", count: 12) + "</p>")
+        let shown = text.string.filter { $0 == "\u{FFFC}" }.count
+        #expect(shown == HTMLText.pictureBytes / (1_600 * 1_600 * 4))
+        #expect(text.string.components(separatedBy: "large").count - 1 == 12 - shown, "The others say what they are")
+    }
     @Test func wordMarksAndClicksFindEveryWord() throws {
         let source = try html(CopiedText.chrome)
         let storage = NSTextStorage(attributedString: ReadingAppearance.display(source, dark: false))
@@ -380,8 +432,18 @@ enum CopiedText {
         for (name, text) in try everything() {
             for dark in [false, true] {
                 let view = layout(ReadingAppearance.display(text, dark: dark), dark: dark)
-                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-                view.cacheDisplay(in: view.bounds, to: bitmap)
+                // One spoken word in the middle, code first: that is where marks are hard to see.
+                if let manager = view.layoutManager as? ReadingLayoutManager {
+                    let document = ReadingDocument(attributedText: text), code = (text.string as NSString).range(of: "read(voice")
+                    let word = document.words[code.location == NSNotFound ? document.words.count / 2 : document.words.firstIndex { $0.location >= code.location + 5 } ?? 0]
+                    let guide = ReadingGuide(layout: manager, text: view, scroll: NSScrollView())
+                    guide.mark(sentence: document.sentence(containing: word)); guide.mark(word: word); guide.settle()
+                }
+                // The marks lie under the text view, on the panel's paper.
+                let paper = NSBox(frame: view.frame); paper.boxType = .custom; paper.borderWidth = 0; paper.contentViewMargins = .zero
+                paper.fillColor = ReadingAppearance.surface(dark: dark).nsColor; paper.addSubview(view)
+                let bitmap = try #require(paper.bitmapImageRepForCachingDisplay(in: paper.bounds))
+                paper.cacheDisplay(in: paper.bounds, to: bitmap)
                 try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("format-\(name)-\(dark ? "dark" : "light").png"))
             }
         }

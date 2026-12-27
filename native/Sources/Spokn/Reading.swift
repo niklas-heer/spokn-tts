@@ -24,7 +24,8 @@ struct ReadingDocument {
             tokenizer.enumerateTokens(in: output.startIndex..<output.endIndex) { range, _ in ranges.append(NSRange(range, in: output)); return true }
             return ranges
         }
-        words = ranges(.word); sentences = ranges(.sentence)
+        // Marks, clicks, restarts and chunks all use these, so they have to agree with the voice.
+        words = SpokenText.words(in: output, language: language, tokens: ranges(.word)); sentences = ranges(.sentence)
     }
     func sentence(containing word: NSRange) -> NSRange? {
         sentences.first { NSIntersectionRange($0, word).length > 0 }

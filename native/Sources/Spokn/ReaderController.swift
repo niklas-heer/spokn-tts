@@ -16,7 +16,10 @@ final class ReadingTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         let marks = layoutManager as? ReadingLayoutManager
         marks?.drawTints(at: textContainerOrigin)
+        // Drawing the text leaves a clip at the edge of the column, where an outline has to reach over.
+        NSGraphicsContext.saveGraphicsState()
         super.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
         marks?.drawOutlines(at: textContainerOrigin)
     }
     override func mouseDown(with event: NSEvent) {
@@ -57,7 +60,7 @@ final class ReadingTextView: NSTextView {
 
 /// What the panel shows before there is anything to read.
 final class WelcomeView: NSView {
-    private let detail = Design.label("", size: 15, color: Palette.quiet)
+    private let detail = Design.label("", size: 17, color: Palette.quiet)
     let paste: NSButton, access: NSButton, natural: NSButton
     init(target: AnyObject, paste: Selector, access: Selector, natural: Selector) {
         self.paste = Design.bordered("Paste and Read   ⌘V", target: target, action: paste)
@@ -129,7 +132,7 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
         textView.onReadHere = { [weak self] position in
             guard let self, !self.isWelcome,
                   self.speech.document.words.contains(where: { NSLocationInRange(position, $0) }) else { return }
-            self.onInteraction?(); self.guide.resumeFollowing(); self.speech.seek(to: position)
+            self.onInteraction?(); self.guide.resumeFollowing(reveal: false); self.speech.seek(to: position)
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -151,6 +154,7 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         guide = ReadingGuide(layout: highlightLayout, text: textView, scroll: scroll)
         guide.onFollowChange = { [weak self] in self?.updateLeadingSlot() }
+        guide.rate = { [weak self] in self?.speech.rate ?? 1 }
         strip = PlayerStrip(target: self, back: #selector(back), toggle: #selector(toggle), forward: #selector(forward), dismiss: #selector(dismissPanel), voices: #selector(showVoices), speeds: #selector(showSpeed), follow: #selector(followVoice))
         welcome = WelcomeView(target: self, paste: #selector(pasteText), access: #selector(enableSelectionAccess), natural: #selector(getNaturalVoice))
         for part in [scroll, welcome, strip] as [NSView] { page.addSubview(part) }
@@ -263,6 +267,9 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
         let readable = !isWelcome && !speech.document.words.isEmpty
         strip.play.isEnabled = speech.isPreviewing || (readable && speech.canSpeak)
         strip.previous.isEnabled = readable; strip.next.isEnabled = readable
+        // Nothing to play yet, except a voice sample that can be stopped.
+        strip.play.isHidden = isWelcome && !speech.isPreviewing
+        strip.previous.isHidden = isWelcome; strip.next.isHidden = isWelcome
         strip.showPlaying(state == .speaking, finished: !isWelcome && state == .finished)
         if pendingRate == nil { strip.showSpeed(SpeedPopover.text(speech.rate)) }
         strip.showVoice(speech.activeVoiceName)
@@ -374,8 +381,8 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
     }
     @objc func followVoice() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing() }
     @objc func toggle() { guard !isWelcome || speech.isPreviewing else { return }; onInteraction?(); speech.toggle() }
-    @objc func back() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(); speech.skip(-1) }
-    @objc func forward() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(); speech.skip(1) }
+    @objc func back() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(reveal: false); speech.skip(-1) }
+    @objc func forward() { guard !isWelcome else { return }; onInteraction?(); guide.resumeFollowing(reveal: false); speech.skip(1) }
     @objc private func dismissPanel() { onDismiss?() }
     @objc func pasteText() { onPaste?() }
     @objc private func enableSelectionAccess() { onInteraction?(); MacIntegration.openAccessibility() }

@@ -4,8 +4,9 @@ import AppKit
 /// share the same rendered UTF-16 string, including list markers and paragraph breaks.
 enum TextFormatting {
     static func prepare(_ source: NSAttributedString) -> NSAttributedString {
-        // Preserve formatting already supplied by a browser, editor, or accessibility.
-        guard source.length > 0, !isStyled(source) else { return source }
+        // Text from a page, a document or an editor says itself how it wants to look, even
+        // if that is one font throughout. Only plain text can be markup, and it has no attributes.
+        guard source.length > 0, isPlain(source) else { return source }
         let text = source.string
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("{\\rtf"), let data = trimmed.data(using: .utf8), let rich = richText(data, type: .rtf) { return rich }
@@ -14,26 +15,9 @@ enum TextFormatting {
         return markdown(text) ?? source
     }
 
-    private static func isStyled(_ source: NSAttributedString) -> Bool {
-        var styled = false
-        var firstFont: NSFont?
-        var firstColor: NSColor?
-        source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attributes, _, stop in
-            for key in [NSAttributedString.Key.link, .attachment, .backgroundColor, .underlineStyle, .strikethroughStyle, .superscript] where attributes[key] != nil && attributes[key] as? Int != 0 { styled = true }
-            if let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle, !paragraph.textLists.isEmpty || !paragraph.textBlocks.isEmpty || paragraph.headerLevel > 0 { styled = true }
-            if let color = attributes[.foregroundColor] as? NSColor {
-                // Code from an editor shows its structure through colour alone.
-                if let firstColor, firstColor != color { styled = true }
-                firstColor = firstColor ?? color
-            }
-            if let font = attributes[.font] as? NSFont {
-                if let firstFont, firstFont != font { styled = true }
-                firstFont = firstFont ?? font
-                if !NSFontManager.shared.traits(of: font).intersection([.boldFontMask, .italicFontMask]).isEmpty { styled = true }
-            }
-            if styled { stop.pointee = true }
-        }
-        return styled
+    private static func isPlain(_ source: NSAttributedString) -> Bool {
+        var range = NSRange()
+        return source.attributes(at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: source.length)).isEmpty && range.length == source.length
     }
 
     /// Reads RTF or RTFD and keeps only what is safe to show: links a browser would open,
@@ -47,10 +31,10 @@ enum TextFormatting {
             if let url = (value as? URL).flatMap(HTMLText.safeLink) ?? (value as? String).flatMap(HTMLText.safeLink) { result.addAttribute(.link, value: url, range: range) }
             else { result.removeAttribute(.link, range: range) }
         }
-        var files: [(NSRange, NSTextAttachment?)] = []
+        var files: [(NSRange, NSTextAttachment?)] = [], budget = HTMLText.pictureBytes
         rich.enumerateAttribute(.attachment, in: full) { value, range, _ in
             guard let attachment = value as? NSTextAttachment else { return }
-            guard let data = attachment.fileWrapper.flatMap({ $0.isRegularFile ? $0.regularFileContents : nil }), let image = HTMLText.image(data) else { files.append((range, nil)); return }
+            guard let data = attachment.fileWrapper.flatMap({ $0.isRegularFile ? $0.regularFileContents : nil }), let image = HTMLText.image(data, budget: &budget) else { files.append((range, nil)); return }
             let picture = NSTextAttachment()
             picture.image = image
             picture.bounds = NSRect(origin: .zero, size: attachment.bounds.isEmpty ? image.size : attachment.bounds.size)

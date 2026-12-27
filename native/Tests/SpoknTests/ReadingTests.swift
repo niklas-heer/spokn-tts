@@ -193,6 +193,27 @@ import AppKit
         try picture("light", text: markdown, word: "hide", dark: false)
         try picture("dark", text: markdown, word: "hide", dark: true)
         try picture("code", text: markdown, word: "marsh.wav", dark: false)
+        let code = "Set the speed before you start:\n\n```swift\nlet voice = Voice(named: \"Alba\")\nvoice.speed = 1.25\nfor page in book {\n    voice.read(page)\n}\n```\n\nThen press ⌘⇧S to read selected text."
+        for dark in [false, true] {
+            let name = dark ? "dark" : "light"
+            try picture("codeblock-\(name)", text: code, word: "read", dark: dark)
+            try picture("shortcut-\(name)", text: code, word: "⌘⇧S", dark: dark)
+        }
+        // A wide drawing with a ring at each end: both have to be on the page, and round.
+        let drawing = NSImage(size: NSSize(width: 900, height: 300), flipped: false) { rect in
+            NSColor.systemTeal.setFill(); rect.fill(); NSColor.white.setStroke()
+            for x in [20, 620] as [CGFloat] { let ring = NSBezierPath(ovalIn: NSRect(x: x, y: 20, width: 260, height: 260)); ring.lineWidth = 16; ring.stroke() }
+            return true
+        }
+        let png = try #require(drawing.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]))
+        for (name, zoom) in [("picture-narrow", 1), ("picture-zoomed", 2)] as [(String, CGFloat)] {
+            try picture(name, text: nil, word: nil, dark: false, size: NSSize(width: 420, height: 448)) { reader in
+                reader.setZoom(zoom)
+                reader.load(CapturedText(content: HTMLText.attributedString(Data("<p>Before it.</p><img src='data:image/png;base64,\(png.base64EncodedString())'><p>After it.</p>".utf8))!, source: "Preview"))
+                reader.setZoom(zoom); reader.view.layoutSubtreeIfNeeded(); reader.speech.toggle()
+            }
+        }
+        preferences.removeObject(forKey: "native.zoom")
         try picture("narrow", text: markdown, word: "curlews", dark: true, size: NSSize(width: 420, height: 300))
         try picture("wide", text: markdown, word: "reeds", dark: false, size: NSSize(width: 940, height: 520))
         try picture("welcome-light", text: nil, word: nil, dark: false)
@@ -336,6 +357,211 @@ import AppKit
         }
         #expect(reader.textView.character(at: NSPoint(x: -10, y: -10)) == nil)
         #expect(reader.textView.character(at: NSPoint(x: 700, y: 1000)) == nil)
+    }
+
+    // MARK: Words on the page and in the voice
+
+    private func document(_ text: String) -> ReadingDocument { ReadingDocument(attributedText: NSAttributedString(string: text)) }
+    @Test func aShortcutIsOneWordOnThePageToo() throws {
+        let text = "Press ⌘⇧S to read selected text", found = document(text)
+        #expect(found.words.map { (text as NSString).substring(with: $0) } == ["Press", "⌘⇧S", "to", "read", "selected", "text"])
+        for offset in 6...8 { #expect(found.wordStart(near: offset) == 6, "Every key belongs to the shortcut") }
+        func words(_ text: String) -> [String] { document(text).words.map { (text as NSString).substring(with: $0) } }
+        #expect(words("Press Cmd-Shift-P now and read on").contains("Cmd-Shift-P"))
+        #expect(words("Das ist z. B. ein schöner Tag im Sommer").contains("z. B."))
+        #expect(words("The whole thing costs $5.50 in the shop").contains("$5.50"))
+    }
+    /// Whatever the voice expands, the page has a word at exactly that place.
+    @Test func thePageKnowsEveryPlaceTheVoiceExpands() {
+        for example in SpokenTextTests.english + SpokenTextTests.german {
+            let padding = example.language == "de" ? "Das ist ein ganz gewöhnlicher deutscher Satz, der hier steht. " : "This is a very ordinary English sentence that just stands here. "
+            let text = padding + example.source, found = document(text), source = text as NSString
+            guard found.language == example.language else { continue }
+            #expect(zip(found.words, found.words.dropFirst()).allSatisfy { NSMaxRange($0) <= $1.location }, "Words overlap in \(example.source)")
+            #expect(found.words.allSatisfy { $0.length > 0 && Range($0, in: text) != nil })
+            let spoken = SpokenText(text, language: found.language)
+            for word in spoken.words where (spoken.text as NSString).substring(with: word.spoken) != source.substring(with: word.source) {
+                #expect(found.words.contains(word.source), "\(source.substring(with: word.source)) in \(example.source)")
+            }
+        }
+    }
+    @Test func ordinaryProseKeepsTheTokenizersWords() {
+        let text = "Don’t go, she said. The well-known café was open; nobody spoke for a while."
+        #expect(document(text).words.count == 15)
+        #expect(document("今日は天気がいいので、公園まで歩いて行きました。").words.count > 6, "No spaces, still words")
+    }
+    @Test func speechIsNeverCutInsideAShortcut() {
+        for padding in 235...262 {
+            let text = String(repeating: "word ", count: padding / 5) + String(repeating: "a", count: padding % 5) + " ⌃⌥⌘⇧S and then the very same sentence simply goes on and on for a good while longer"
+            let shortcut = (text as NSString).range(of: "⌃⌥⌘⇧S"), end = NSMaxRange(SpeechPlan.range(in: document(text), from: 0))
+            #expect(!(end > shortcut.location && end < NSMaxRange(shortcut)), "Cut at \(end) in \(shortcut)")
+        }
+    }
+
+    // MARK: Following
+
+    /// A long page whose voice is at sentence 3 while the reader looks somewhere else.
+    private func detachedReader() -> (FloatingPanelController, ReaderController) {
+        let panel = FloatingPanelController(), reader = panel.reader
+        reader.load(CapturedText(content: NSAttributedString(string: (1...60).map { "Sentence \($0) is here to fill the page with words." }.joined(separator: "\n\n")), source: "Test"))
+        reader.speech.toggle(); reader.view.layoutSubtreeIfNeeded()
+        mark("3", in: reader)
+        reader.scroll.contentView.scroll(to: NSPoint(x: 0, y: 1_200))
+        return (panel, reader)
+    }
+    private func mark(_ sentence: String, in reader: ReaderController) {
+        let word = (reader.textView.string as NSString).range(of: "\(sentence) is")
+        reader.guide.mark(sentence: reader.speech.document.sentence(containing: word)); reader.guide.mark(word: word)
+    }
+    /// The first word of a sentence between two heights of the page.
+    private func sentence(in heights: Range<CGFloat>, of reader: ReaderController) -> NSRange? {
+        let text = reader.textView.string as NSString
+        return (1...60).map { text.range(of: "\($0) is") }.first { heights.contains((reader.highlightLayout.highlightRects(for: $0).first?.midY ?? 0) + reader.textView.textContainerOrigin.y) }
+    }
+    @Test func clickingAheadGoesStraightThere() throws {
+        _ = NSApplication.shared
+        let (panel, reader) = detachedReader(); defer { reader.speech.stop() }
+        try withExtendedLifetime(panel) {
+            #expect(!reader.guide.isFollowing)
+            var places: [CGFloat] = []
+            let page = reader.scroll.contentView
+            let observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: page, queue: nil) { _ in MainActor.assumeIsolated { places.append(page.bounds.minY) } }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            reader.textView.onReadHere?(try #require(sentence(in: 1_300..<1_500, of: reader)).location); reader.guide.settle()
+            #expect(reader.guide.isFollowing)
+            #expect(places.allSatisfy { $0 > 1_000 }, "The page went to \(places)")
+            // The same word again, from somewhere else: the page has to come back to it.
+            page.scroll(to: .zero)
+            reader.textView.onReadHere?(reader.speech.cursor.restartOffset); reader.guide.settle()
+            #expect(page.bounds.minY > 1_000)
+        }
+    }
+    @Test func theArrowPointsToTheVoice() throws {
+        _ = NSApplication.shared
+        let (panel, reader) = detachedReader(); defer { reader.speech.stop() }
+        try withExtendedLifetime(panel) {
+            func title() -> String { reader.strip.follow.attributedTitle.string }
+            #expect(title() == "↑ Follow")
+            reader.guide.mark(word: try #require(sentence(in: 1_300..<1_500, of: reader)))
+            #expect(title() == "Follow", "The voice is on the page the reader looks at")
+            mark("58", in: reader)
+            #expect(title() == "↓ Follow")
+            #expect(reader.scroll.contentView.bounds.minY == 1_200)
+        }
+    }
+
+    @Test func scrollingIsShortAndEndsWithReducedMotion() throws {
+        _ = NSApplication.shared
+        let panel = FloatingPanelController(), reader = panel.reader, guide = try #require(reader.guide)
+        reader.load(CapturedText(content: NSAttributedString(string: (1...60).map { "Sentence \($0) is here to fill the page with words." }.joined(separator: "\n\n")), source: "Test"))
+        reader.speech.toggle(); defer { reader.speech.stop() }
+        reader.view.layoutSubtreeIfNeeded()
+        var reduces = false, rate: Float = 1
+        guide.reducesMotion = { reduces }; guide.rate = { rate }
+        for (speed, time) in [(1, 0.19), (1.25, 0.19), (1.5, 0.14), (2, 0.14)] as [(Float, Double)] {
+            mark("20", in: reader); guide.settle()
+            rate = speed
+            mark("22", in: reader)
+            #expect(guide.scrollTime == time, "At \(speed)")
+        }
+        // Everything stops at its end the moment the setting changes.
+        reduces = true
+        #expect(guide.isMoving)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        #expect(!guide.isMoving && reader.highlightLayout.marks.sentenceAlpha == 1 && reader.highlightLayout.marks.wordAlpha == 1)
+        reduces = false
+        mark("30", in: reader)
+        #expect(guide.scrollTime == nil, "A long way is a jump")
+    }
+
+    // MARK: Marks
+
+    /// The colour on the page right beside a word, inside its mark.
+    private func markColor(_ word: String, in reader: ReaderController) throws -> InkColor {
+        reader.guide.settle()
+        let rect = try #require(reader.highlightLayout.marks.word.first), origin = reader.textView.textContainerOrigin
+        reader.textView.scrollRangeToVisible((reader.textView.string as NSString).range(of: word))
+        let bitmap = try #require(reader.view.bitmapImageRepForCachingDisplay(in: reader.view.bounds))
+        reader.view.cacheDisplay(in: reader.view.bounds, to: bitmap)
+        let point = reader.view.convert(NSPoint(x: rect.midX + origin.x, y: rect.minY + origin.y + 1), from: reader.textView)
+        let scale = CGFloat(bitmap.pixelsWide) / reader.view.bounds.width, y = reader.view.isFlipped ? point.y : reader.view.bounds.height - point.y
+        return try #require(bitmap.colorAt(x: Int(point.x * scale), y: Int(y * scale)).flatMap { InkColor($0) })
+    }
+    @Test func theMarkShowsInsideCodeBoxes() throws {
+        _ = NSApplication.shared
+        for dark in [false, true] {
+            let panel = FloatingPanelController(), reader = panel.reader
+            reader.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            reader.load(CapturedText(content: NSAttributedString(string: "Words before it.\n\n```\nlet voice = 1\nspeak(loudly)\n```\n\nWords after it."), source: "Test"))
+            reader.speech.toggle(); defer { reader.speech.stop() }
+            reader.view.layoutSubtreeIfNeeded()
+            var wanted: InkColor?
+            for word in ["before", "voice", "loudly", "after"] {
+                reader.guide.mark(word: (reader.textView.string as NSString).range(of: word))
+                #expect(!reader.highlightLayout.marks.outlined)
+                let found = try markColor(word, in: reader)
+                let page = wanted ?? found; wanted = page
+                #expect(abs(found.red - page.red) + abs(found.green - page.green) + abs(found.blue - page.blue) < 0.03, "\(word), dark \(dark): \(found)")
+            }
+        }
+    }
+    @Test func anOutlineIsClosedAtTheStartOfALine() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.load(CapturedText(content: NSAttributedString(string: "Words to wait for."), source: "Test"))
+        reader.speech.toggle(); defer { reader.speech.stop() }
+        reader.view.layoutSubtreeIfNeeded()
+        reader.guide.clear(); reader.guide.mark(word: NSRange(location: 0, length: 5), waiting: true)
+        let bitmap = try #require(reader.textView.bitmapImageRepForCachingDisplay(in: reader.textView.bounds))
+        reader.textView.cacheDisplay(in: reader.textView.bounds, to: bitmap)
+        let rect = reader.highlightLayout.marks.word[0].offsetBy(dx: reader.textView.textContainerOrigin.x, dy: reader.textView.textContainerOrigin.y)
+        let scale = CGFloat(bitmap.pixelsWide) / reader.textView.bounds.width
+        #expect((bitmap.colorAt(x: Int(rect.minX * scale), y: Int(rect.midY * scale))?.alphaComponent ?? 0) > 0.5)
+    }
+    @Test func aWordIsFilledOnlyIfAllOfItStaysReadable() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader; _ = reader.view
+        reader.view.appearance = NSAppearance(named: .aqua)
+        let text = NSMutableAttributedString(string: "plain mixed marked", attributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor])
+        text.addAttribute(.foregroundColor, value: InkColor(hex: 0x6E6E6E).nsColor, range: NSRange(location: 9, length: 2))
+        text.addAttribute(.backgroundColor, value: NSColor.yellow, range: NSRange(location: 15, length: 3))
+        reader.textView.textStorage?.setAttributedString(text)
+        for (range, outlined) in [(NSRange(location: 0, length: 5), false), (NSRange(location: 6, length: 5), true), (NSRange(location: 12, length: 6), true)] {
+            reader.guide.mark(word: range)
+            #expect(reader.highlightLayout.marks.outlined == outlined, "\(range)")
+        }
+    }
+    @Test func marksLeaveRoomBetweenWords() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.load(CapturedText(content: NSAttributedString(string: "I saved it as `marsh.wav`. You know."), source: "Test"))
+        defer { reader.speech.stop() }
+        reader.view.layoutSubtreeIfNeeded()
+        for zoom in [1, 0.7, 2] as [CGFloat] {
+            reader.setZoom(zoom)
+            let text = reader.textView.string as NSString, layout = reader.highlightLayout
+            let container = try #require(reader.textView.textContainer)
+            func type(_ word: String) -> NSRect { layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: text.range(of: word), actualCharacterRange: nil), in: container) }
+            func mark(_ word: String) throws -> NSRect { try #require(layout.highlightRects(for: text.range(of: word)).first) }
+            let gap = try mark("marsh.wav").minX - type("as").maxX
+            #expect(gap >= 2, "\(gap) at \(zoom), space \(type("marsh").minX - type("as").maxX)")
+            #expect(try mark("marsh.wav").maxX - type(". You").minX <= 0.5, "The period stays visible")
+            #expect(try type("saved").minX - mark("I").maxX >= 2)
+            #expect(try mark("saved").minX < type("saved").minX)
+        }
+        reader.setZoom(1)
+    }
+    @Test func theWelcomePageShowsOnlyWhatWorks() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.view.layoutSubtreeIfNeeded()
+        for button in [reader.strip.play, reader.strip.previous, reader.strip.next] { #expect(button.isHiddenOrHasHiddenAncestor) }
+        #expect(!reader.strip.voice.isHiddenOrHasHiddenAncestor && !reader.strip.speed.isHiddenOrHasHiddenAncestor)
+        #expect(reader.strip.frame.height == 56)
+        reader.load(CapturedText(content: NSAttributedString(string: "A thought to read."), source: "Test")); defer { reader.speech.stop() }
+        for button in [reader.strip.play, reader.strip.previous, reader.strip.next] { #expect(!button.isHiddenOrHasHiddenAncestor) }
+        reader.showWelcome()
+        #expect(reader.strip.play.isHiddenOrHasHiddenAncestor)
     }
 
     @Test func thePageNeverMovesForControlsOrMessages() throws {

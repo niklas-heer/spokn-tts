@@ -8,6 +8,7 @@ import ImageIO
 /// Browsers copy with their computed styles inline, so style sheets are not needed.
 enum HTMLText {
     static let maximumBytes = 16_000_000
+    static let pictureBytes = 96_000_000
     /// `images` are pictures that came along on the pasteboard, keyed by their address in the page.
     static func attributedString(_ data: Data, images: [String: Data] = [:]) -> NSAttributedString? {
         guard data.count <= maximumBytes, let html = decode(data) else { return nil }
@@ -29,7 +30,9 @@ enum HTMLText {
         ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") ? url : nil
     }
     /// Only bitmap formats: SVG and PDF can carry scripts or point to other files.
-    static func image(_ data: Data) -> NSImage? {
+    /// Pictures from one copy share `budget`, the bytes they may take up once they are unpacked:
+    /// a small file can hold a very large picture.
+    static func image(_ data: Data, budget: inout Int) -> NSImage? {
         guard data.count <= 24_000_000, let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(source) as String?,
               ["public.png", "public.jpeg", "com.compuserve.gif", "public.tiff", "org.webmproject.webp", "public.heic", "public.avif", "com.microsoft.bmp", "com.microsoft.ico"].contains(type),
@@ -38,7 +41,10 @@ enum HTMLText {
               width > 0, height > 0, width <= 100_000_000 / height else { return nil }
         // The panel is 660 points wide; more pixels than a Retina display shows only cost memory.
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1600]
-        guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let shrink = min(1, 1600 / Double(max(width, height)))
+        let bytes = Int((Double(width) * shrink).rounded(.up)) * Int((Double(height) * shrink).rounded(.up)) * 4
+        guard bytes <= budget, let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        budget -= bytes
         let dpi = properties[kCGImagePropertyDPIWidth] as? Double ?? 72
         let density = dpi >= 143 ? dpi / 72 : 1
         let turned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
@@ -1062,7 +1068,7 @@ private struct HTMLReader {
     private let images: [String: Data]
     private var position = 0
     private var styles: [String: Declarations] = [:]
-    private var imageBytes = 0
+    private var pictureBudget = HTMLText.pictureBytes
     private static let rawText: Set<String> = ["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]
     private static let dropped: Set<String> = ["svg", "math", "object", "applet", "audio", "video", "canvas", "select", "button", "template", "datalist", "map", "rt", "rp"]
     private static let kept: Set<String> = ["style", "href", "src", "alt", "width", "height", "start", "value", "type", "reversed", "colspan", "rowspan", "align", "dir", "color", "face", "size", "bgcolor", "hidden", "class", "checked", "data-indent"]
@@ -1153,8 +1159,7 @@ private struct HTMLReader {
         }
         let width = length("width"), height = length("height")
         if let width, let height, width <= 2, height <= 2 { return }
-        if let data, imageBytes + data.count <= 64_000_000, let image = HTMLText.image(data) {
-            imageBytes += data.count
+        if let data, let image = HTMLText.image(data, budget: &pictureBudget) {
             image.accessibilityDescription = value("alt")
             var size = image.size
             if let width { size = NSSize(width: width, height: height ?? width * size.height / max(1, size.width)) }

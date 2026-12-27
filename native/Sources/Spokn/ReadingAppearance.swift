@@ -95,13 +95,33 @@ nonisolated final class ReadingBlock: NSTextBlock {
         let frame = NSRect(x: frame.minX + left, y: frame.minY + top, width: frame.width - left - width(for: .margin, edge: .maxX), height: frame.height - top - width(for: .margin, edge: .maxY))
         if let fill {
             fill.setFill()
-            NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8).fill()
+            let box = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
+            box.fill()
+            if let marks = layoutManager as? ReadingLayoutManager, let view = view as? NSTextView {
+                NSGraphicsContext.saveGraphicsState()
+                box.addClip()
+                marks.drawTints(at: MainActor.assumeIsolated { view.textContainerOrigin })
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         if let bar {
             bar.setFill()
             NSBezierPath(roundedRect: NSRect(x: frame.minX, y: frame.minY, width: barWidth, height: frame.height), xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
         }
         if let line { line.setFill(); NSRect(x: frame.minX, y: frame.midY, width: frame.width, height: 1).fill() }
+    }
+}
+
+/// A picture that shrinks to the column it stands in. The page asks again whenever it gets a new width.
+nonisolated final class ReadingPicture: NSTextAttachment {
+    override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment line: NSRect, glyphPosition position: NSPoint, characterIndex: Int) -> NSRect {
+        // The proposed line starts before the indent of a list.
+        var room = line.width - 2 * (textContainer?.lineFragmentPadding ?? 0)
+        if let text = textContainer?.layoutManager?.textStorage, characterIndex < text.length,
+           let style = text.attribute(.paragraphStyle, at: characterIndex, effectiveRange: nil) as? NSParagraphStyle { room -= max(style.headIndent, style.firstLineHeadIndent) }
+        guard room > 1, bounds.width > room else { return bounds }
+        let scale = room / bounds.width
+        return NSRect(x: 0, y: bounds.minY * scale, width: room, height: bounds.height * scale)
     }
 }
 
@@ -117,6 +137,8 @@ private struct Renderer {
     private let dark: Bool
     private let zoom: CGFloat
     private let surface: InkColor
+    /// Lies behind the current sentence, on the page and in code boxes.
+    private let sentence: InkColor
     private var paragraphs: [Paragraph] = []
     private var grids: [ObjectIdentifier: Grid] = [:]
     private var body: CGFloat = 0
@@ -134,6 +156,7 @@ private struct Renderer {
     init(_ source: NSAttributedString, dark: Bool, zoom: CGFloat) {
         self.source = source; self.dark = dark; self.zoom = zoom
         surface = ReadingAppearance.surface(dark: dark)
+        sentence = InkColor(Palette.sentence) ?? surface
         measure()
     }
 
@@ -216,17 +239,21 @@ private struct Renderer {
         let (lightness, chroma, hue) = color.lightnessChromaHue
         let result: NSColor
         if original == ink || (chroma < 0.05 && (lightness < 0.36 || lightness > 0.83)) { result = .labelColor }
-        else if color.contrast(with: backing) >= ReadingAppearance.contrast { result = color.nsColor }
+        else if isReadable(color, on: backing) { result = color.nsColor }
         else {
             var near = lightness, far = dark ? 1.0 : 0.0
             for _ in 0..<14 {
                 let middle = (near + far) / 2
-                if InkColor(lightness: middle, chroma: chroma, hue: hue).contrast(with: backing) >= ReadingAppearance.contrast { far = middle } else { near = middle }
+                if isReadable(InkColor(lightness: middle, chroma: chroma, hue: hue), on: backing) { far = middle } else { near = middle }
             }
             result = InkColor(lightness: far, chroma: chroma, hue: hue).nsColor
         }
         inks[[color, backing]] = result
         return result
+    }
+    /// Text has to stay readable while its sentence is spoken, too.
+    private func isReadable(_ color: InkColor, on backing: InkColor) -> Bool {
+        min(color.contrast(with: backing), color.contrast(with: sentence)) >= ReadingAppearance.contrast
     }
     private func tint(_ original: InkColor?, strength: Double = 1) -> InkColor? {
         guard let original, original.alpha > 0.02, !original.isPaper, !pageTints.contains(original) else { return nil }
@@ -254,6 +281,8 @@ private struct Renderer {
                     let table = NSTextTable()
                     table.numberOfColumns = max(1, cell.table.numberOfColumns); table.collapsesBorders = true
                     table.layoutAlgorithm = .automaticLayoutAlgorithm
+                    // Without this, the line on the right falls just outside the column and is cut off.
+                    table.setContentWidth(99.5, type: .percentageValueType)
                     return table
                 }()
                 tables[ObjectIdentifier(cell.table)] = table
@@ -371,9 +400,8 @@ private struct Renderer {
         guard let image = original.image else { return original }
         let size = original.bounds.isEmpty ? image.size : original.bounds.size
         let isSymbol = size.height * factor * zoom < line * 2
-        var scale = isSymbol ? factor * zoom : min(1, factor) * zoom
-        scale = min(scale, 580 / max(1, size.width), 420 * max(1, zoom) / max(1, size.height))
-        let copy = NSTextAttachment()
+        let scale = min(isSymbol ? factor * zoom : min(1, factor) * zoom, 420 * max(1, zoom) / max(1, size.height))
+        let copy = ReadingPicture()
         copy.image = image
         // Small pictures such as emoji sit in the line like a letter.
         copy.bounds = NSRect(x: 0, y: isSymbol ? -0.18 * size.height * scale : 0, width: size.width * scale, height: size.height * scale)
