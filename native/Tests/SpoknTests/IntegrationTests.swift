@@ -323,5 +323,10 @@ import AppKit
         defaults.removeObject(forKey: "native.voice.en")
         strip.message?.actions.last?.run()
         #expect(speech.offerAfterReading == nil && strip.message == nil)
+        // Closing the panel is an answer too, until the next start.
+        defaults.removeObject(forKey: "native.offer.declined")
+        #expect(speech.offerAfterReading != nil)
+        speech.stop(); speech.skip(1); speech.skip(1)
+        #expect(speech.offerAfterReading == nil)
     }
 }

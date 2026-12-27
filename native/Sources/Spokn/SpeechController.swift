@@ -3,7 +3,11 @@ import AppKit
 
 @MainActor final class SpeechController: NSObject, AVSpeechSynthesizerDelegate {
     enum State { case idle, speaking, paused, finished }
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        // Whoever closed the panel or went on reading has seen the offer.
+        didSet { if oldValue == .finished, state != .finished, naturalVoiceOffer != nil, preferredVoiceID == nil { hasOffered = true } }
+    }
+    private var hasOffered = false
     private(set) var cursor = SpeechCursor()
     private(set) var document = ReadingDocument(attributedText: NSAttributedString(string: ""))
     private var synthesizer = AVSpeechSynthesizer()
@@ -134,9 +138,9 @@ import AppKit
     }
 
     /// An Apple voice has just read a text because nothing better is there. That's the moment to say so,
-    /// unless the reader chose the Apple voice or said no before.
+    /// once until Spokn starts again, unless the reader chose the Apple voice or said no before.
     var offerAfterReading: (identifier: String, name: String, size: String)? {
-        guard state == .finished, download == nil, preferredVoiceID == nil, !preferences.bool(forKey: "native.offer.declined") else { return nil }
+        guard state == .finished, !hasOffered, download == nil, preferredVoiceID == nil, !preferences.bool(forKey: "native.offer.declined") else { return nil }
         return naturalVoiceOffer
     }
     func declineOffer() { preferences.set(true, forKey: "native.offer.declined"); onChange?() }

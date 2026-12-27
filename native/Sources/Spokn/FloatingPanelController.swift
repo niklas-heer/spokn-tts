@@ -170,7 +170,8 @@ final class FloatingPanelController: NSWindowController, NSWindowDelegate {
             guard let self, self.dismissAfterPlayback, self.reader.speech.state == .finished else { return }
             self.hide()
         }
-        dismissWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+        // An offer takes a moment to read.
+        dismissWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + (reader.speech.offerAfterReading == nil ? 1.2 : 4), execute: work)
     }
 
     // MARK: Keys
