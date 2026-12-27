@@ -22,11 +22,11 @@ nonisolated enum SupertonicText {
         "ẞ": "ß", "\u{2028}": " ", "\u{2029}": " ", "\u{AD}": "", "\u{200B}": "", "\u{200C}": "", "\u{200D}": "", "\u{2060}": "", "\u{FEFF}": ""
     ]
     static func plain(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { $0.value > 0x7F || $0 == "`" }) else { return text }
+        guard text.unicodeScalars.contains(where: { $0.value > 0x7F || $0 == "`" || $0 == "'" }) else { return text }
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
-            // FluidAudio swallows the space in front of an apostrophe, so a quote may not open with one.
-            if scalar == "‘", result.last.map({ !$0.properties.isAlphabetic }) ?? true { result.append("\""); continue }
+            // FluidAudio swallows the space in front of an apostrophe, so no word may open with one: "du 'nen", "'no'".
+            if ["‘", "’", "'", "‚", "‛", "`", "´"].contains(scalar), result.last.map({ !$0.properties.isAlphabetic && !("0"..."9").contains($0) }) ?? true { continue }
             if let other = replacements[scalar] { result.append(contentsOf: other.unicodeScalars) } else { result.append(scalar) }
         }
         return String(result)
@@ -44,21 +44,16 @@ nonisolated struct GermanRespelling: Sendable {
     static let table = """
     AfD = Ah-Eff-Deh
     *Airbag* = Ärbäck
-    *Akquise* = Akwise
-    Arrangement* = Arrongschemong
+    Arrangement* = Arrangschemang
     *Atelier* = Atellieh
     *Backup* = Bäckapp
-    Baguette* = Baggett
+    Baguette* = Ba-Gett
     Balance* = Balangse
-    Bandage* = Bandasche
     Barbecue* = Babikjuh
     Baseline* = Behslein
     beige = besch
     beinhalten = beh-inhalten
     Bestseller* = Best-Seller
-    *Billard* = Billjart
-    *Blamage* = Blamasche
-    Bluetooth* = Bluhtuhs
     Bouillon* = Buljong
     *Bronze* = Brong-se
     Brunch* = Branntsch
@@ -71,7 +66,7 @@ nonisolated struct GermanRespelling: Sendable {
     Champion* = Tschempjen
     *Chance* = Schongse
     Chat = Tschett
-    chatten = tschetten
+    chatten = tschätten
     *Chauffeur* = Schofför
     Chaussee = Schosseh
     Cholera* = Kolera
@@ -80,45 +75,43 @@ nonisolated struct GermanRespelling: Sendable {
     *Code = Kohd
     *Codes = Kohds
     Cognac* = Konjak
-    Collage* = Kollasche
     Coup = Kuh
-    *Courage = Kurasche
+    Courage = Kurasche
     Cousin = Kusäng
     Coworking* = Ko-Wörking
-    Croissant* = Kroassong
+    Croissant* = Kroassang
     Deadline* = Dettlein
-    Debugging* = Diebagging
+    Debugging* = Diebaging
     Default* = Difolt
     Dessert* = Dessär
     *Detail* = Detai
     Donut* = Doh-Natt
     Drainage* = Drenasche
     Duisburg* = Düsburg
-    Engagement* = Anggaschemang
+    Engagement* = Angaschmang
     engagiert* = angaschiert
-    Espresso* = Ess-Presso
     Etage* = Etasche
     Fake* = Fehk
     Fan = Fän
     Fans = Fäns
-    *Feature* = Fihtscher
+    *Feature* = Fietscher
     *Feuilleton = Föjetong
-    Filet* = Fileh
+    *Filet = Fileh
+    *Filets = Filehs
     Firewall* = Feierwoll
     Fondue* = Fondü
-    Foul* = Faul
+    Foul = Faul
+    Fouls = Fauls
     Framework* = Frehmwörk
     Frauenchor = Frauenkor
-    Freelancer* = Frielänser
+    Freelancer* = Frihlänser
     Gadget* = Gedschett
     Gage = Gasche
-    Gangster* = Gängster
     *Garage* = Garahsche
     *Gelee = Scheleh
     Genie = Schenih
     Genre* = Schangre
     Gentleman* = Dschentlmänn
-    *Giro* = Schiro
     GmbH = Geh-Emm-Beh-Hah
     Gnocchi* = Njokki
     Goethe* = Göte
@@ -128,13 +121,14 @@ nonisolated struct GermanRespelling: Sendable {
     Hattrick* = Hättrick
     Image = Immitsch
     *Ingenieur* = Inschenjör
-    international* = internatzional
     IT = Eiti
     Jalousie* = Schalusie
     Jazz* = Dschäss
     Jet = Dschett
+    joggen = dschoggen
     Jongleur* = Schonglöhr
     *Jubiläum* = Jubilä-um
+    Junior* = Juhnjor
     Jury* = Schüri
     *Kampagne* = Kammpannje
     Kompagnon* = Kompanjong
@@ -145,45 +139,37 @@ nonisolated struct GermanRespelling: Sendable {
     Malheur* = Malör
     *Management* = Männitschment
     *Manager* = Männitscher
-    *Massage* = Massasche
     *Medaille* = Medall-je
     Medaillon* = Medaljong
     Michael* = Micha-el
     *Milieu* = Miljöh
     Muffin* = Maffin
-    Networking* = Nettwörking
     News = Njuhs
-    Newsroom* = Njuhs-ruhm
     Nuance* = Nü-angse
     Orange* = Orangsche
     Pager = Peh-dscher
-    *Passage* = Passasche
-    *Pavillon* = Pawiljong
-    Petroleum* = Petroleh-um
     *Pipeline* = Peiplein
-    Portemonnaie* = Portmoneh
+    Portemonnaie* = Portmonee
     *Premiere* = Prömjäre
-    Prestige* = Prestiesche
     Pub = Pabb
     Quiche* = Kisch
     *Quiz = Kwiss
     Ragout* = Raguh
     Ranking* = Renking
-    Rapper* = Räpper
-    Rate = Rahte
+    Rapper = Räpper
+    Rappern = Räppern
     *Recherche* = Reschärsche
     *recherchieren = reschärschieren
     *recherchiert* = reschärschiert
     recyceln = rießeikeln
     recycelt = rießeikelt
     *Regisseur* = Reschissör
-    *Release* = Rielies
-    Remake* = Riemehk
+    *Release* = Ri-Lies
+    Remake* = Rimehk
     Renaissance* = Renässangs
     Rendezvous* = Rongdewu
     *Reportage* = Reportasche
-    responsiv* = ress-ponsief
-    *Restaurant* = Restohrong
+    *Restaurant* = Restorang
     *Restaurants* = Restorangs
     *Sabotage* = Sabotasche
     *Saison* = Sesong
@@ -192,49 +178,48 @@ nonisolated struct GermanRespelling: Sendable {
     Scan = Skenn
     *scannen = skennen
     Scans = Skenns
-    *Serviceteam* = Service-Tiem
+    *Server* = Sörver
+    *Service* = Sörvis
     Single = Singl
-    Smoothie* = Smuhssi
     Soest* = Sohst
-    Spam* = S-pämm
+    Spam = S-pämm
     *Spionage* = Schpionasche
     Startup* = Stahrtapp
     *Steak* = Stehk
-    Stunt* = Stannt
     *surfen = sörfen
     Tablet = Tebblett
     Tablets = Tebbletts
-    Taille* = Talie
+    Taille* = Tallje
     Talkshow* = Tockschoh
     Teenager* = Tinehtscher
     Teint* = Teng
-    Terrain* = Tereng
+    Terrain* = Terräng
     *Theater* = Teh-ater
     Thriller* = Sriller
     Timeline* = Teimlein
     Touchscreen* = Tatsch-Skrien
     Trainee* = Trehnie
-    *Trainer* = Tränner
+    *Trainer* = Träner
     *Trainerin* = Tränerin
     *trainieren = tränieren
     *trainiert* = träniert
     *Trikot* = Triko
     *Update* = Apdeht
     updaten = apdehten
-    *Updates* = Abdehts
+    *Updates* = Apdäits
     User* = Juser
     Vignette* = Vinjette
     Viper* = Wieper
-    *Volleyball* = Wolliball
     WLAN = Welan
     Workflow* = Wörkfloh
     Workout* = Wörk-aut
     Workshop* = Wörkschop
+    Zivilcourage = Zivilkurasche
     """
     /// Abbreviations in capitals without a vowel can only be spelled out. These have one and are spelled out too.
     static let spelled: Set<String> = ["CPU", "GPU", "HIV", "DSGVO", "ADHS", "ADAC", "FAQ", "SAP", "URL", "EDV", "ARD", "API", "CDU", "BKA", "EM", "NGO", "ID", "GEZ", "IBM", "AOK", "IHK", "IG", "LED", "KI", "EZB", "OP", "USB"]
     /// Right as they are, said in English, or no abbreviations at all.
-    static let asWritten: Set<String> = ["CD", "CSS", "CT", "DDR", "DFB", "DNS", "FDP", "NDR", "SPD", "SSD", "SSH", "TNT", "BBC", "CNN", "DJ", "JFK", "LGBT", "LGBTQ", "MTV", "NBC", "DR", "NR", "ST", "STR"]
+    static let asWritten: Set<String> = ["CD", "CSS", "CT", "DDR", "DFB", "DNS", "FDP", "NDR", "SPD", "SSD", "SSH", "TNT", "BBC", "CNN", "DJ", "JFK", "LGBT", "LGBTQ", "MTV", "NBC", "DR", "NR", "ST", "STR", "MR", "MRS", "JR", "HM", "PSST", "PST"]
     /// The names of the letters. "Peh-Deh-Eff" comes out right where "PDF" turns into "pidiäff".
     static let letters: [Character: String] = [
         "A": "Ah", "B": "Beh", "C": "Zeh", "D": "Deh", "E": "Eh", "F": "Eff", "G": "Geh", "H": "Hah", "I": "Ih", "J": "Jott", "K": "Kah", "L": "Ell", "M": "Emm",
@@ -264,49 +249,75 @@ nonisolated struct GermanRespelling: Sendable {
     private static func isName(_ word: String) -> Bool { word.dropFirst().contains(where: \.isUppercase) }
 
     func apply(_ text: String) -> String {
-        var result = "", word = "", previous: Character = " "
+        // Words, and what stands in front of, between and behind them.
+        var words: [String] = [], gaps = [""], isInside = false
         for character in text {
-            if character.isLetter { word.append(character); continue }
-            if !word.isEmpty { result += respell(word, after: previous, before: character); word = "" }
-            result.append(character); previous = character
+            if character.isLetter {
+                if !isInside { words.append(""); isInside = true }
+                words[words.count - 1].append(character)
+            } else {
+                if isInside { gaps.append(""); isInside = false }
+                gaps[gaps.count - 1].append(character)
+            }
         }
-        return result + (word.isEmpty ? "" : respell(word, after: previous, before: " "))
+        if isInside { gaps.append("") }
+        return words.indices.reduce(into: gaps[0]) { $0 += respell($1, of: words, gaps) + gaps[$1 + 1] }
     }
-    private func respell(_ word: String, after previous: Character, before next: Character) -> String {
-        if let entry = entries[word], Self.isName(word) { return entry.spelling }
+    private func respell(_ index: Int, of words: [String], _ gaps: [String]) -> String {
+        let word = words[index], previous = index > 0 ? words[index - 1] : ""
+        // "Second chance of the day" is English and stays English.
+        let isEnglish = (max(0, index - 3)...min(words.count - 1, index + 3)).contains { $0 != index && Self.english.contains(words[$0]) }
+        // "example Punkt IT" is an address.
+        if Self.isName(word), !isEnglish, previous != "Punkt" {
+            if let entry = entries[word] { return entry.spelling }
+            if word.last == "s", let entry = entries[String(word.dropLast())] { return entry.spelling + "s" }
+        }
         // "MP3" and "H264" stay as they are.
-        if !previous.isNumber, !next.isNumber, let letters = spelledOut(word) { return letters }
+        let touchesNumber = gaps[index].last?.isNumber == true || gaps[index + 1].first?.isNumber == true
+        if !touchesNumber, let letters = spelledOut(word, after: previous) { return letters }
+        if isEnglish { return word }
         let isShouted = word.count > 3 && word.allSatisfy(\.isUppercase)
         return replaceParts(isShouted ? word.prefix(1) + word.dropFirst().lowercased() : word) ?? word
     }
-    private func spelledOut(_ word: String) -> String? {
+    /// Little words no German sentence has. "IT" is not "it".
+    private static let english: Set<String> = Set("the of and is this that with for to you your my our his their at are from by it on be we do DO".split(separator: " ").flatMap { [String($0), $0.capitalized] })
+
+    private func spelledOut(_ word: String, after previous: String) -> String? {
         let isPlural = word.count > 2 && word.hasSuffix("s"), name = isPlural ? String(word.dropLast()) : word
-        guard (2...5).contains(name.count), name.allSatisfy({ Self.letters[$0] != nil }) else { return nil }
-        // "Ludwig XV." is a number.
-        guard Self.spelled.contains(name) || !Self.asWritten.contains(name) && !name.contains(where: { "AEIOUY".contains($0) }) && !name.allSatisfy({ "XV".contains($0) }) else { return nil }
+        guard (2...5).contains(name.count), name.allSatisfy({ Self.letters[$0] != nil }), !Self.isRoman(name, after: previous) else { return nil }
+        guard Self.spelled.contains(name) || !Self.asWritten.contains(name) && !name.contains(where: { "AEIOUY".contains($0) }) else { return nil }
         return name.map { Self.letters[$0]! }.joined(separator: "-") + (isPlural ? "s" : "")
     }
+    /// "Ludwig XV.", "Kapitel XL" and "MMXX" are numbers. "Größe XL" isn't, and neither is "CD".
+    private static func isRoman(_ name: String, after previous: String) -> Bool {
+        guard name.wholeMatch(of: /M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})/) != nil else { return false }
+        return name.allSatisfy { "XVI".contains($0) } || name.count > 3 || numbered.contains(previous)
+    }
+    private static let numbered: Set<String> = ["Kapitel", "Teil", "Band", "Buch", "Jahr", "Abschnitt", "Artikel", "Paragraf", "Paragraph", "Akt", "Szene", "Nummer", "Nr", "Folge", "Phase", "Psalm", "Gesang"]
     /// Replaces the longest known part, then looks at what is left and right of it.
     private func replaceParts(_ word: String) -> String? {
         let letters = Array(word), lower = letters.map { Character($0.lowercased().count == 1 ? $0.lowercased() : String($0)) }
-        guard letters.count >= shortest, shortest > 0 else { return nil }
+        guard letters.count >= shortest, shortest > 0, letters.count <= 80 else { return nil }
         for length in stride(from: min(longest, letters.count), through: shortest, by: -1) {
             for start in 0...(letters.count - length) {
                 let end = start + length
                 guard let entry = entries[String(lower[start..<end])] else { continue }
                 let left = String(letters[..<start]), right = String(letters[end...])
                 // A scrap of one or two letters is no word: "Decoder" is not a code.
-                guard left.isEmpty || entry.opensLeft && left.count > 2, right.isEmpty || entry.opensRight && Self.goesOn(right.lowercased()) else { continue }
+                guard left.isEmpty || entry.opensLeft && (left.count > 2 || Self.prefixes.contains(left.lowercased())), right.isEmpty || entry.opensRight && Self.goesOn(right.lowercased(), after: lower[end - 1]) else { continue }
                 let spelling = letters[start].isUppercase ? entry.spelling.prefix(1).uppercased() + entry.spelling.dropFirst() : entry.spelling.prefix(1).lowercased() + entry.spelling.dropFirst()
                 return (left.isEmpty ? "" : replaceParts(left) ?? left) + spelling + (right.isEmpty ? "" : replaceParts(right) ?? right)
             }
         }
         return nil
     }
-    private static func goesOn(_ rest: String) -> Bool {
-        endings.contains(rest) || rest.count > 2 && !derivations.contains(where: rest.hasPrefix)
+    private static func goesOn(_ rest: String, after last: Character) -> Bool {
+        // "spammen" is no "Spam".
+        endings.contains(rest) || rest.count > 2 && !(rest.first == last && ["en", "er", "in", "t"].contains(where: rest.dropFirst().hasPrefix)) && !derivations.contains(where: rest.hasPrefix)
     }
+    /// "getrainiert", "abscannen"
+    private static let prefixes: Set<String> = ["ge", "an", "ab", "un"]
     private static let endings: Set<String> = ["s", "n", "e", "en", "er", "es", "in"]
     /// They change how the word before them sounds: "Saison" but "saisonal", "Budget" but "budgetieren".
-    private static let derivations = ["al", "är", "ier", "lier", "nier", "ist", "ur", "ag", "ade", "ate"]
+    private static let derivations = ["al", "är", "ier", "lier", "nier", "ist", "ur", "ag", "ade", "ate", "ell", "ine", "list", "llor"]
 }

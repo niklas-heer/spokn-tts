@@ -6,8 +6,10 @@ import Foundation
     private func german(_ text: String) -> String { SupertonicText.prepared(text, language: "de") }
 
     @Test func charactersTheModelDoesNotKnowAreReplaced() {
-        #expect(SupertonicText.plain("Er rief: „Los!“ und ‚gut‘ – »ja« ‹so›") == "Er rief: \"Los!\" und \"gut' - \"ja\" \"so\"")
-        #expect(SupertonicText.plain("She said ‘no’, didn’t she? “Yes” — l’été") == "She said \"no', didn't she? \"Yes\" - l'été")
+        #expect(SupertonicText.plain("Er rief: „Los!“ und ‚gut‘ – »ja« ‹so›") == "Er rief: \"Los!\" und gut' - \"ja\" \"so\"")
+        // FluidAudio would glue these to the word in front.
+        #expect(SupertonicText.plain("Hast du ’nen Stift? She said 'no', rock ‘n’ roll") == "Hast du nen Stift? She said no', rock n' roll")
+        #expect(SupertonicText.plain("She said ‘no’, didn’t she? “Yes” — l’été") == "She said no', didn't she? \"Yes\" - l'été")
         #expect(SupertonicText.plain("STRAẞE, Büro\u{2011}Stuhl, Wach\u{AD}stube") == "STRAßE, Büro-Stuhl, Wachstube")
         #expect(SupertonicText.plain("Zwei\u{2028}Zeilen") == "Zwei Zeilen")
         // Everything else stays, also the space that holds an expression together.
@@ -18,21 +20,22 @@ import Foundation
     }
     @Test func loanwordsAreSpelledTheWayTheySound() {
         #expect(german("Die Trainerin sah beige Fans in der Garage.") == "Die Tränerin sah besch Fäns in der Garahsche.")
-        #expect(german("Das Restaurant hat den Code.") == "Das Restohrong hat den Kohd.")
+        #expect(german("Das Restaurant hat den Code.") == "Das Restorang hat den Kohd.")
         #expect(german("Der Projektmanager und zwei Projektmanagerinnen") == "Der Projektmännitscher und zwei Projektmännitscherinnen")
         #expect(german("Goldmedaillen im Fernsehtheater, zur Jubiläumsfeier") == "Goldmedall-jen im Fernsehteh-ater, zur Jubilä-umsfeier")
-        #expect(german("Unser Serviceteam plant das Softwareupdate und weitere Updates") == "Unser Service-Tiem plant das Softwareapdeht und weitere Abdehts")
+        #expect(german("Unser Serviceteam plant das Softwareupdate und weitere Updates") == "Unser Sörvisteam plant das Softwareapdeht und weitere Apdäits")
         #expect(german("Engagierte Regisseure am Duisburger Hafen") == "Angaschierte Reschissöre am Düsburger Hafen")
     }
     @Test func capitalsDoNotHideAWord() {
         #expect(german("CODE Code code") == "Kohd Kohd kohd")
-        #expect(german("Beige Wände, ENGAGEMENT") == "Besch Wände, Anggaschemang")
+        #expect(german("Beige Wände, ENGAGEMENT") == "Besch Wände, Angaschmang")
         #expect(german("WLAN") == "Welan"); #expect(german("Es hat it geheißen") == "Es hat it geheißen")
     }
     /// Words that only look as if they contained one of the table.
     @Test(arguments: ["Hamburger", "Karate", "beraten", "Moderator", "Decoder", "Codein", "Elefant", "Fantasie", "anfangen", "Publikum", "Republik", "Couponheft", "Coupé", "Tabletten",
                       "beschatten", "Chatami", "Sowjetunion", "Jetzt", "genieren", "Geniestreich", "beigebracht", "Beigeschmack", "ausgeleerte", "budgetieren", "saisonale", "Detaillierung", "detailliert", "Dienstunterricht",
-                      "Häuser", "Mäuserich", "Anreisetage", "Ostermontage", "filetieren", "journalistisch", "Feuilletonist", "Trikotagen", "Medailleurin", "Scandium", "quizzen", "Humbug", "Cousine", "Cousinen", "Passagier", "folgenreich", "Längenrekord", "Orangeade", "Saisonnier"])
+                      "Häuser", "Mäuserich", "Anreisetage", "Ostermontage", "filetieren", "journalistisch", "Feuilletonist", "Trikotagen", "Medailleurin", "Scandium", "quizzen", "Humbug", "Cousine", "Cousinen", "Passagier", "folgenreich", "Längenrekord", "Orangeade", "Saisonnier", "Filetypen", "Filetransfer", "Rapperswil", "Foulard", "Girolamo", "Collagencreme", "Responsivität",
+                      "Detaillist", "saisonell", "spammen", "Trikotine", "Chancellor", "discourage"])
     func otherWordsStayAsTheyAre(_ word: String) {
         #expect(german(word) == word)
     }
@@ -45,6 +48,21 @@ import Foundation
     }
     @Test func onlyGermanIsRespelled() {
         for language in ["en", "fr", "nl"] { #expect(SupertonicText.prepared("The manager sent a PDF of the garage", language: language) == "The manager sent a PDF of the garage") }
+    }
+    @Test func englishInsideGermanStaysEnglish() {
+        for text in ["Do it at this rate", "No chance of success", "Er sagte: Please update the default release.", "JUST DO IT", "Besuche example Punkt IT"] { #expect(german(text) == text) }
+        #expect(german("Die IT plant das Update") == "Die Eiti plant das Apdeht")
+    }
+    @Test func romanNumbersAreNoAbbreviations() {
+        for text in ["Kapitel XL und Kapitel LX", "Im Jahr MMXX", "Band CC", "Abschnitt CL", "MR. SMITH"] { #expect(german(text) == text) }
+        #expect(german("LCD") == "Ell-Zeh-Deh")
+    }
+    @Test func prefixesAndPluralsCount() {
+        #expect(german("getrainiert, abscannen, WLANs und GmbHs") == "geträniert, abskennen, Welans und Geh-Emm-Beh-Hahs")
+    }
+    @Test func endlessWordsCostNothing() {
+        let clock = ContinuousClock(), word = String(repeating: "update", count: 2_000)
+        #expect(clock.measure { _ = german(word) } < .seconds(1))
     }
     /// The word timer compares what it hears with the original, so nothing else may change.
     @Test func everythingBetweenTheWordsStays() {
