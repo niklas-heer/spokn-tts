@@ -97,14 +97,14 @@ import AppKit
         let output = FakeOutput()
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
-        #expect(speech.naturalVoice?.key == "alba", "Automatic takes the best voice that is here")
+        #expect(speech.naturalVoice?.key == "F3", "Automatic takes the best voice that is here")
         #expect(speech.naturalVoiceOffer == nil)
         speech.start()
         // Cancelled: nothing changes.
         source.holdsDownloads = true
         speech.selectVoice("pocket.en.jane")
         await eventually { speech.download?.fraction == 0.5 }
-        #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "alba")
+        #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "F3")
         #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.jane" }?.progress == 0.5)
         speech.cancelDownload()
         #expect(speech.download == nil); #expect(speech.preferredVoiceID == nil)
@@ -112,7 +112,7 @@ import AppKit
         source.holdsDownloads = false; source.failsDownloads = true
         speech.selectVoice("pocket.en.jane")
         await eventually { speech.playbackError != nil }
-        #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "alba")
+        #expect(speech.state == .speaking); #expect(speech.naturalVoice?.key == "F3")
         source.failsDownloads = false
         speech.retry()
         await eventually { speech.naturalVoice?.key == "jane" }
@@ -193,27 +193,27 @@ import AppKit
         try await withDownload { speech, source, _ in
             source.mute = "jane"; source.holdsDownloads = false
             await eventually { speech.playbackError != nil }
-            #expect(speech.naturalVoice?.key == "alba"); #expect(speech.preferredVoiceID == nil)
+            #expect(speech.naturalVoice?.key == "F3"); #expect(speech.preferredVoiceID == nil)
         }
     }
     @Test func automaticIgnoresAVoiceThatNeverSpoke() async throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        // Alba comes first in Automatic, so she would replace Nora as soon as her files are here.
-        let source = FakeSource(); source.missing = ["alba"]; source.mute = "alba"
+        // Nora comes first in Automatic, so she would replace Lina as soon as her files are here.
+        let source = FakeSource(); source.missing = ["F3"]; source.mute = "F3"
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
         defer { speech.stop() }
         let before = try #require(speech.naturalVoice?.identifier)
-        speech.start(); speech.selectVoice("pocket.en.alba")
+        speech.start(); speech.selectVoice("supertonic.en.F3")
         await eventually { speech.playbackError != nil }
         speech.refreshVoices()
         #expect(speech.naturalVoice?.identifier == before); #expect(speech.state == .speaking)
-        #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.alba" }?.isReady == false)
+        #expect(speech.voiceOptions.first { $0.identifier == "supertonic.en.F3" }?.isReady == false)
         source.mute = nil
-        speech.selectVoice("pocket.en.alba")
-        await eventually { speech.naturalVoice?.key == "alba" }
+        speech.selectVoice("supertonic.en.F3")
+        await eventually { speech.naturalVoice?.key == "F3" }
         do {
         }
     }
@@ -253,6 +253,27 @@ import AppKit
         speech.skip(-1)
         #expect(speech.cursor.restartOffset == sentences[1].location)
     }
+    @Test func supertonicComesFirstInEveryLanguage() {
+        for language in ["en", "de", "fr", "nl"] { #expect(NaturalVoice.voices(for: language).first?.identifier == "supertonic.\(language).F3") }
+        let engines = NaturalVoice.voices(for: "en").map(\.engine)
+        #expect(engines == engines.filter { $0 == .supertonic } + engines.filter { $0 == .pocket })
+    }
+    @Test func aChosenPocketVoiceStays() throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func voice(missing: Set<String> = []) -> String? {
+            let source = FakeSource(); source.missing = missing
+            let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+            speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+            return speech.naturalVoice?.key
+        }
+        #expect(voice() == "F3")
+        // Until a Supertonic voice is downloaded, the one that is here goes on reading.
+        #expect(voice(missing: ["F1", "F3", "F5", "M3", "M4", "M5"]) == "alba")
+        defaults.set("pocket.en.jane", forKey: "native.voice.en")
+        #expect(voice() == "jane")
+    }
     @Test func aVoiceThatNoLongerExistsCountsAsNoChoice() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -261,7 +282,7 @@ import AppKit
         defaults.set("pocket.en.cosette", forKey: "native.voice.en")
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: FakeSource(), output: FakeOutput()))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
-        #expect(speech.naturalVoice?.key == "alba")
+        #expect(speech.naturalVoice?.key == "F3")
     }
     @Test func withoutANaturalVoiceAppleReadsAndTheDownloadIsOffered() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
@@ -271,7 +292,7 @@ import AppKit
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
         #expect(speech.naturalVoice == nil)
-        #expect(speech.naturalVoiceOffer?.name == "Alba")
+        #expect(speech.naturalVoiceOffer?.name == "Nora")
         #expect(speech.voiceOptions.filter { $0.kind == .natural }.allSatisfy { !$0.isReady })
     }
 }

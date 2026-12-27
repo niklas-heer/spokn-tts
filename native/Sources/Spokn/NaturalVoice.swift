@@ -23,7 +23,7 @@ nonisolated struct NaturalVoice: Sendable, Equatable {
         let supertonic = supertonicLanguages.contains(language) ? supertonicVoices.map {
             NaturalVoice(engine: .supertonic, name: $0.0, key: $0.1, language: language, character: $0.2)
         } : []
-        return language == "en" ? pocket + supertonic : supertonic + pocket
+        return supertonic + pocket
     }
     /// Only voices whose recordings allow commercial use. Kyutai also publishes some that do not.
     private static let pocketVoices: [String: [(String, String, String)]] = [

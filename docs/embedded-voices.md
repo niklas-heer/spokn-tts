@@ -7,8 +7,8 @@ Spokn's natural voices run inside the app through Core ML and [FluidAudio 0.18.8
 | | Pocket TTS | Supertonic 3 |
 | --- | --- | --- |
 | Made by | Kyutai | Supertone |
-| Used first for | English | every other language |
-| Also available for | German, French, Spanish, Italian, Portuguese | English |
+| Languages | English, German, French, Spanish, Italian, Portuguese | 24 |
+| Order | second | first in every language |
 | How it speaks | streams 80 ms at a time | a clause at a time, many times faster than real time |
 | Download | about 450 MB per language (French about 720 MB) | about 210 MB for all languages |
 | Licence of the weights | CC BY 4.0 | BigScience Open RAIL-M, with use restrictions (no impersonation or harassment, and published recordings must say that a machine speaks) |
@@ -32,7 +32,9 @@ In December 2026 we compared Pocket, Supertonic 3, Kokoro v3, Phonon and Apple's
 | English, Supertonic F3 | 0 % | 4.48 | 0.013 s |
 | English, Apple Jamie Premium | 0.2 % | 3.69 | |
 
-The leading English voices are too close to rank. Alba stays first because listeners have rated the Pocket family well in a published test. No program replaces an ear, and none of these was trained for German, so treat the numbers as a hint.
+In German Supertonic leads clearly. In English the best voices are too close for a program to rank them. Spokn's author listened to both engines in both languages and preferred Supertonic, so it comes first everywhere. It also needs less space and is about twenty times faster. No program replaces an ear, and none of these was trained for German, so treat the numbers as a hint.
+
+The order only matters while you haven't chosen a voice. Whoever has picked a Pocket voice keeps it, and a downloaded Pocket voice goes on reading until a Supertonic voice is there too.
 
 Models live in `~/Library/Application Support/Spokn/Models`. After the download they work offline. Delete the folder to free the space.
 
