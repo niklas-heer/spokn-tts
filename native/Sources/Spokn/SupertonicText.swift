@@ -45,7 +45,6 @@ nonisolated struct GermanRespelling: Sendable {
     AfD = Ah-Eff-Deh
     *Airbag* = Ärbäck
     Arrangement* = Arrangschemang
-    *Atelier* = Atellieh
     *Backup* = Bäckapp
     Baguette* = Ba-Gett
     Balance* = Balangse
@@ -55,7 +54,6 @@ nonisolated struct GermanRespelling: Sendable {
     beinhalten = beh-inhalten
     Bestseller* = Best-Seller
     Bouillon* = Buljong
-    *Bronze* = Brong-se
     Brunch* = Branntsch
     *Budget* = Büdscheh
     Burger = Börger
@@ -128,7 +126,6 @@ nonisolated struct GermanRespelling: Sendable {
     joggen = dschoggen
     Jongleur* = Schonglöhr
     *Jubiläum* = Jubilä-um
-    Junior* = Juhnjor
     Jury* = Schüri
     *Kampagne* = Kammpannje
     Kompagnon* = Kompanjong
@@ -147,7 +144,6 @@ nonisolated struct GermanRespelling: Sendable {
     News = Njuhs
     Nuance* = Nü-angse
     Orange* = Orangsche
-    Pager = Peh-dscher
     *Pipeline* = Peiplein
     Portemonnaie* = Portmonee
     *Premiere* = Prömjäre
