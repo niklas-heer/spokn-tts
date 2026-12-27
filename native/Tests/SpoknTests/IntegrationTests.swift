@@ -196,6 +196,27 @@ import AppKit
             #expect(speech.naturalVoice?.key == "alba"); #expect(speech.preferredVoiceID == nil)
         }
     }
+    @Test func automaticIgnoresAVoiceThatNeverSpoke() async throws {
+        let suite = "SpoknTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Alba comes first in Automatic, so she would replace Nora as soon as her files are here.
+        let source = FakeSource(); source.missing = ["alba"]; source.mute = "alba"
+        let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        defer { speech.stop() }
+        let before = try #require(speech.naturalVoice?.identifier)
+        speech.start(); speech.selectVoice("pocket.en.alba")
+        await eventually { speech.playbackError != nil }
+        speech.refreshVoices()
+        #expect(speech.naturalVoice?.identifier == before); #expect(speech.state == .speaking)
+        #expect(speech.voiceOptions.first { $0.identifier == "pocket.en.alba" }?.isReady == false)
+        source.mute = nil
+        speech.selectVoice("pocket.en.alba")
+        await eventually { speech.naturalVoice?.key == "alba" }
+        do {
+        }
+    }
     @Test func theNextSentenceIsAheadEvenWithoutWordTimes() async throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -206,10 +227,12 @@ import AppKit
         defer { speech.stop() }
         let sentences = speech.document.sentences
         speech.start()
-        // The first two sentences are spoken in one go. When the third begins is known without a recognizer.
-        let words = speech.document.words.filter { $0.location < sentences[2].location }.count
-        for _ in 0..<(words * 2 + 1) { await eventually { output.appended - output.consumed >= 50 }; output.listen(0.05) }
-        await eventually { speech.cursor.restartOffset == sentences[2].location }
+        // Ten words into the second sentence.
+        let words = speech.document.words.filter { $0.location < sentences[1].location }.count + 10
+        for _ in 0..<words { await eventually { output.appended - output.consumed >= 100 }; output.listen(0.1) }
+        await eventually { speech.cursor.restartOffset == sentences[1].location }
+        speech.skip(1)
+        #expect(speech.cursor.restartOffset == sentences[2].location)
         speech.skip(-1)
         #expect(speech.cursor.restartOffset == sentences[1].location)
     }

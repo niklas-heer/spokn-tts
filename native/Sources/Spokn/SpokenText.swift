@@ -1678,7 +1678,7 @@ nonisolated private struct SpeechWriter {
         let lengths = groups.map { $0.1 - $0.0 }, end = groups.last!.1
         guard lengths.count > 1 || plus, !isWord(end), total <= 18, !signs.contains(".") || lengths == [3, 3, 4] else { return false }
         let american = lengths == [3, 3, 4] || (lengths == [1, 3, 3, 4] && s[a] == "1")
-        let national = s[a] == "0" && total >= 8 && lengths[0] >= 2 && !signs.contains(".") && lengths[0] + lengths[1] > 3
+        let national = lengths.count > 1 && s[a] == "0" && total >= 8 && lengths[0] >= 2 && !signs.contains(".") && lengths[0] + lengths[1] > 3
         let serial = lengths.count > 2 && signs == ["-"] && total >= 7
         guard (plus && total >= 8) || american || national || serial else { return false }
         // The "+" was held back for this.

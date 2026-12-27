@@ -103,6 +103,24 @@ enum CopiedText {
 
     // MARK: Capture
 
+    /// Web pages and Markdown can be broken in every way. The reader shows something, or nothing, but never crashes.
+    @Test func anyPageCanBeShown() {
+        let html = ["<p>", "</p>", "<b>", "</b>", "<div style=\"color:#77f;background-color:rgba(0,0,0,.2);font:italic 700 90px/0 x\">", "</div>", "<table>", "<tr>", "<td colspan=\"99999\" rowspan=\"-1\">", "<td>", "</td>", "</table>", "<ul>", "<ol start=\"-5\">", "<li>", "</ul>", "</ol>",
+                    "<pre><code>", "</code></pre>", "<blockquote>", "</blockquote>", "<h1>", "</h1>", "<img src=\"data:image/png;base64,AAAA\" width=\"-1\">", "<img src=\"http://example.invalid/a.png\" alt=\"x\">", "<a href=\"javascript:x\">", "<a href=\"https://a.b/ü?x=1&y\">", "</a>", "<br>", "<hr>",
+                    "<!--", "-->", "<style>", "</style>", "<script>", "</script>", "<span style=\"font-size:1e99px;margin:-9em;padding:1e9px;letter-spacing:nan\">", "</span>", "<", ">", "&", "&#x110000;", "&#0;", "&nbsp;", "&amp", "\"", "=", " ", "\n", "\t", "Text", "ß👩🏽‍💻", "\u{0}", "<sub>", "<sup>", "<input type=checkbox checked>"]
+        let markdown = ["#", "## ", "*", "**", "_", "`", "```", "~~~", "\n", "\n\n", "- ", "  - ", "1. ", "9999999999999999999. ", "- [x] ", "> ", "|", "|---|", "[", "](", ")", "https://a.b", "![", "<b>", "\\", "---", " ", "\t", "Text", "ß👩🏽‍💻", "\u{FFFC}"]
+        for seed in 0..<3_000 {
+            var random = SystemRandomNumberGenerator.seeded(seed)
+            func text(_ pieces: [String]) -> String {
+                let pool = seed % 3 == 0 ? pieces : (0..<Int.random(in: 2...5, using: &random)).map { _ in pieces.randomElement(using: &random)! }
+                return (0..<Int.random(in: 1...16, using: &random)).map { _ in pool.randomElement(using: &random)! }.joined()
+            }
+            for source in [HTMLText.attributedString(Data(text(html).utf8)), NSAttributedString(string: text(markdown))].compactMap({ $0 }) {
+                let page = TextFormatting.prepare(source)
+                #expect(ReadingAppearance.display(page, dark: seed % 2 == 0, zoom: 1).length == page.length)
+            }
+        }
+    }
     @Test func browserCopyKeepsTypeColorsAndStructure() throws {
         let text = try html(CopiedText.chrome)
         #expect(text.string.hasPrefix("Getting started\nRun swift build first, then read the guide. It is important and short, with one old word and a marked phrase.\n•\tPick a voice"))

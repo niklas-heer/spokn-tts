@@ -104,6 +104,29 @@ import Foundation
         // No vocabulary: clean up, but add no foreign words.
         .init("nl", "Dit is 50% van 1.2.3 🎉 ⌘S\n\nKop", "Dit is 50% van 1.2.3 S. Kop")
     ]
+    @Test func aSignedNumberWithZerosIsNoPhoneNumber() {
+        #expect(SpokenText("The signed value is +00001234.", language: "en").text.contains("signed value"))
+    }
+    /// Copied text can be anything. Whatever it is, the reader neither crashes nor loses its place.
+    @Test(arguments: ["en", "de", "fr", "es", "it", "pt", "ja", "xx"]) func anyTextIsSpeakable(language: String) {
+        let pieces = ["0", "00", "1", "7", "12", "2026", "1234567", ".", ",", ":", ";", "-", "–", "—", "+", "−", "/", "\\", "(", ")", "[", "]", "{", "}", "<", ">", "=", "*", "_", "`", "~", "#", "@", "&", "%", "‰", "$", "€", "£", "¥",
+                      "\"", "'", "’", "“", "”", "„", "«", "»", "…", "×", "x", "÷", "±", "°", "°C", "²", "½", "⌘", "⇧", "⌥", "⌃", "S", "Cmd", "→", "←", "•", "|", " ", " ", " ", "\n", "\t", "\u{A0}", "\u{200B}", "\u{FFFC}",
+                      "a", "s", "th", "I", "IV", "GB", "km", "kg", "h", "min", "ms", "px", "am", "pm", "Uhr", "z.", "B.", "e.g.", "Dr.", "Nr.", "www.", "http://", "https://", "a.com", "me@b.de", ".swift", "fooBar", "FOO_BAR", "--flag", "v", "v1.2", "0x", "1F", "Jan", "März", "März.", "é", "ß", "👩🏽‍💻", "🇩🇪", "漢", "ا", "e\u{301}", "\u{0}"]
+        for seed in 0..<20_000 {
+            var random = SystemRandomNumberGenerator.seeded(seed * 1_000 + Int(language.utf8.first!))
+            // Few pieces repeated in odd ways reach deeper than many that never fit together.
+            let pool = seed % 3 == 0 ? pieces : (0..<Int.random(in: 2...4, using: &random)).map { _ in pieces.randomElement(using: &random)! }
+            let text = (0..<Int.random(in: 1...14, using: &random)).map { _ in pool.randomElement(using: &random)! }.joined()
+            let spoken = SpokenText(text, language: language), length = (text as NSString).length, said = (spoken.text as NSString).length
+            var place = 0
+            for word in spoken.words {
+                guard word.source.length > 0, NSMaxRange(word.source) <= length, word.source.location >= place, word.spoken.length > 0, NSMaxRange(word.spoken) <= said else {
+                    Issue.record("\(language) \(text.debugDescription): \(word)"); return
+                }
+                place = word.source.location
+            }
+        }
+    }
     @Test(arguments: english + german + others) func expands(_ example: Example) {
         #expect(SpokenText(example.source, language: example.language).text == example.text)
     }

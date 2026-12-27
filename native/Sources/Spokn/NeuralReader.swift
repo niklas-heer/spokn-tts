@@ -31,6 +31,9 @@ final class NeuralReader {
     private var document: ReadingDocument?
     private var voice: NaturalVoice?
     private var timing = true
+    /// The word timer is loaded. Until then the borders of clips are all the reader knows about the
+    /// place, so every sentence gets its own.
+    private var isTiming = false
     private var session = UUID()
     private var warmup: Task<Void, Never>?
     private var loop: Task<Void, Never>?
@@ -79,7 +82,7 @@ final class NeuralReader {
         guard warmup == nil, source.isInstalled(voice) else { return }
         let source = source
         warmup = Task { [weak self] in
-            try? await source.prepare(voice, timing: true) { _ in }
+            if (try? await source.prepare(voice, timing: true) { _ in }) != nil { self?.isTiming = true }
             // A real reading warms the models up just as well, and must not wait for this.
             try? await Self.rehearse(voice, with: source) { self?.loop == nil }
             self?.warmup = nil
@@ -204,7 +207,7 @@ final class NeuralReader {
         }
         if let playhead, library.ready(from: playhead.clip, time: playhead.time) > lookahead * Double(max(1, rate)) { return }
         library.trim(around: position)
-        let range = SpeechPlan.range(in: document, from: gap, before: library.nextStart(after: gap))
+        let range = SpeechPlan.range(in: document, from: gap, before: library.nextStart(after: gap), single: timing && !isTiming)
         guard range.length > 0 else { return }
         let spoken = SpokenText((document.text as NSString).substring(with: range), language: document.language)
         let clip = SpeechClip(range: range, spoken: spoken, sampleRate: source.sampleRate(of: voice))
@@ -260,7 +263,7 @@ final class NeuralReader {
         guard !clip.timed.isInfinite, library.clip(at: clip.range.location) === clip else { return }
         let samples = clip.samples, rate = clip.sampleRate
         guard !samples.isEmpty, let voice else { return }
-        try? await source.prepare(voice, timing: true) { _ in }
+        if (try? await source.prepare(voice, timing: true) { _ in }) != nil { isTiming = true }
         guard let heard = try? await source.words(in: samples, sampleRate: rate) else { return }
         // A final pass may have finished first.
         guard !clip.timed.isInfinite else { return }

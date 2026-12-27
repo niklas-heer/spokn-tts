@@ -98,7 +98,8 @@ struct SpeechLibrary {
 /// the sentence for its melody.
 enum SpeechPlan {
     static let longest = 260
-    static func range(in document: ReadingDocument, from start: Int, before limit: Int? = nil) -> NSRange {
+    /// - Parameter single: one sentence at a time, however short.
+    static func range(in document: ReadingDocument, from start: Int, before limit: Int? = nil, single: Bool = false) -> NSRange {
         let end = min(limit ?? document.utf16Count, document.utf16Count)
         guard start < end else { return NSRange(location: start, length: 0) }
         var stop = start
@@ -108,7 +109,7 @@ enum SpeechPlan {
             // One full sentence is enough. Very short ones travel together.
             if stop - start >= 100 { break }
             stop = next
-            if stop == end { break }
+            if stop == end || single { break }
         }
         if stop == start { stop = end }
         if stop - start > longest { stop = split(document, from: start, near: start + longest) }

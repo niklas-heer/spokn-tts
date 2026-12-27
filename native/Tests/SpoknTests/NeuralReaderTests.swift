@@ -105,7 +105,7 @@ final class FakeOutput: SpeechOutput {
 
 @Suite @MainActor struct NeuralReaderTests {
     let voice = NaturalVoice(engine: .pocket, name: "Test", key: "test", language: "en", character: "Test")
-    static let text = "The first sentence has quite a few words in it so that it fills one clip all alone by itself. The second sentence also carries enough words to become a clip of its very own in this small test. The third sentence ends the text and it is just as long as the two that came before it today."
+    static let text = "The first sentence has quite a few words in it so that it easily fills one clip all alone by itself. The second sentence also carries enough words to become a clip of its very own in this small test. The third sentence ends the text and it is just as long as the two that came before it today."
     func document(_ text: String = text) -> ReadingDocument { ReadingDocument(attributedText: NSAttributedString(string: text)) }
     /// How many clips the text is spoken in.
     var clips: Int { VoiceReviewTests.plan(document()).count }
@@ -245,8 +245,9 @@ final class FakeOutput: SpeechOutput {
         source.unheard = 2
         let reader = NeuralReader(source: source, output: output)
         // Long enough that the second clip waits outside the output buffer.
-        reader.start(document: document(), offset: 0, voice: voice)
-        await eventually { source.texts.count == clips + 1 }
+        let long = document("This sentence is so long that nobody could listen to all of it before the voice has finished the next one, because it goes on and on and simply does not want to come to its end. The second sentence also carries enough words to become a clip of its very own in this small test.")
+        reader.start(document: long, offset: 0, voice: voice)
+        await eventually { source.texts.count == 3 }
         #expect(source.texts.filter { $0 == source.texts[0] }.count == 1, "Never replace what already plays")
         #expect(source.texts.filter { $0 == source.texts[1] }.count == 2)
         reader.stop()
@@ -358,7 +359,7 @@ final class FakeOutput: SpeechOutput {
     }
 }
 
-struct SeededGenerator: RandomNumberGenerator {
+nonisolated struct SeededGenerator: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
@@ -367,7 +368,7 @@ struct SeededGenerator: RandomNumberGenerator {
         return z ^ (z >> 31)
     }
 }
-extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> SeededGenerator { SeededGenerator(state: UInt64(seed)) } }
+nonisolated extension SystemRandomNumberGenerator { static func seeded(_ seed: Int) -> SeededGenerator { SeededGenerator(state: UInt64(seed)) } }
 
 @Suite @MainActor struct SpeechLibraryTests {
     func clip(_ location: Int, _ length: Int, seconds: Double = 1, complete: Bool = true) -> SpeechClip {

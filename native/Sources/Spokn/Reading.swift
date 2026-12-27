@@ -33,9 +33,15 @@ struct ReadingDocument {
     func wordStart(near offset: Int) -> Int {
         words.last(where: { $0.location <= max(0, offset) })?.location ?? 0
     }
+    /// Where the next or previous sentence begins to be spoken, past its quotes and bullets.
     func sentenceStart(from offset: Int, direction: Int) -> Int {
-        if direction > 0 { return sentences.first(where: { $0.location > offset })?.location ?? utf16Count }
-        return sentences.last(where: { $0.location < max(0, offset - 2) })?.location ?? 0
+        var starts: [Int] = [], index = 0
+        for sentence in sentences {
+            while index < words.count, words[index].location < sentence.location { index += 1 }
+            if index < words.count, words[index].location < NSMaxRange(sentence) { starts.append(words[index].location) }
+        }
+        if direction > 0 { return starts.first { $0 > offset } ?? utf16Count }
+        return starts.last { $0 < max(0, offset - 2) } ?? 0
     }
 }
 

@@ -564,6 +564,15 @@ import AppKit
         #expect(reader.strip.play.isHiddenOrHasHiddenAncestor)
     }
 
+    @Test func skippingFindsTheFirstSpokenWord() throws {
+        for text in ["This is the first sentence. “Read me next,” she said.", "First point here.\n• Read this one.\n• Then that one."] {
+            let document = ReadingDocument(attributedText: NSAttributedString(string: text))
+            let next = document.sentenceStart(from: 0, direction: 1)
+            #expect((text as NSString).substring(from: next).hasPrefix("Read"))
+            #expect(document.wordStart(near: next) == next)
+            #expect(document.sentenceStart(from: next, direction: -1) == 0)
+        }
+    }
     @Test func theSmallestWelcomePageShowsEveryButton() throws {
         _ = NSApplication.shared
         let reader = FloatingPanelController().reader

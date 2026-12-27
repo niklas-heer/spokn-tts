@@ -10,6 +10,8 @@ import AppKit
     private let neural: NeuralReader
     private(set) var naturalVoices: [NaturalVoice] = []
     private var installed: Set<String> = []
+    /// Downloaded, but it hasn't said a word yet. Such a voice is never chosen by itself.
+    private var unproven: Set<String> = []
     /// The natural voice in use. Without a choice by the reader, the best installed one.
     var naturalVoice: NaturalVoice? {
         let ready = naturalVoices.filter { installed.contains($0.identifier) }
@@ -91,7 +93,7 @@ import AppKit
     private func findVoices() {
         matchingVoices = voices.filter { Self.voiceLanguage($0.language, matches: document.language) }
         naturalVoices = NaturalVoice.voices(for: document.language)
-        installed = Set(naturalVoices.filter(neural.isInstalled).map(\.identifier))
+        installed = Set(naturalVoices.filter(neural.isInstalled).map(\.identifier)).subtracting(unproven)
         selectedVoice = chooseVoice()
     }
 
@@ -142,6 +144,7 @@ import AppKit
         let next = Download(voice: voice, preparation: SpeechPreparation(stage: .voice)), id = next.id
         download = next
         let language = voice.language
+        unproven.insert(voice.identifier)
         let report: @Sendable (SpeechPreparation) -> Void = { [weak self] preparation in
             Task { @MainActor in
                 guard let self, self.download?.id == id else { return }
@@ -152,7 +155,7 @@ import AppKit
             do {
                 try await neural.fetch(voice, progress: report)
                 guard !Task.isCancelled, let self, let download = self.download, download.id == id else { return }
-                self.download = nil
+                self.download = nil; self.unproven.remove(voice.identifier)
                 if download.isWanted { self.findVoices(); self.use(voice.identifier, language: language) } else { self.refreshVoices() }
             } catch {
                 guard !Task.isCancelled, let self, self.download?.id == id else { return }
