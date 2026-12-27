@@ -400,6 +400,7 @@ import AppKit
         ["Wir hörten Johann S. Bach und J. R. R. Tolkien. ", "Prof. Dr. Meier kam auch."],
         ["Es gab Milch, Brot usw. ", "Dann kam der Käse."],
         ["Er zahlt 3.500 Euro. ", "Das waren 27. ", "Danach kam nichts."],
+        ["Die Kranken-\nversicherung zahlt nicht. ", "Die Pflege\u{AD}\nversicherung auch nicht."],
         ["See Fig. 3 and No. 5. ", "He read J. R. R. Tolkien at home."],
         ["The letter was from Vitamin C. ", "It helps."]
     ]) func sentencesEndWhereTheVoiceEndsThem(sentences: [String]) {
@@ -407,6 +408,12 @@ import AppKit
         #expect(document.sentences.map { (document.text as NSString).substring(with: $0) } == sentences)
         // The first sound comes from a single sentence.
         #expect(SpeechPlan.range(in: document, from: 0, single: true).length == (sentences[0] as NSString).length)
+    }
+    @Test func aWordOnTwoLinesIsOnePlace() {
+        let document = document("Die Kranken-\nversicherung zahlt, die Pflege\u{AD}\nversicherung nicht. Vor-\nund Nachteile gibt es viele.")
+        let words = document.words.map { (document.text as NSString).substring(with: $0) }
+        #expect(words.prefix(3) == ["Die", "Kranken-\nversicherung", "zahlt"])
+        #expect(words.contains("Pflege\u{AD}\nversicherung") && words.contains("Vor") && words.contains("und"))
     }
     @Test func longSentencesAreNotCutInsideADate() {
         for padding in 230...262 {

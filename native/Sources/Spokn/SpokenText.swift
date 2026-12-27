@@ -63,11 +63,11 @@ nonisolated struct SpokenText: Sendable, Equatable {
             } else { result.append(sentence) }
         }
     }
-    /// Only a period can fool the tokenizer.
+    /// Only a period or a hyphen at the end of a line can fool the tokenizer.
     private static func isSuspicious(_ text: NSString, before border: Int) -> Bool {
         var end = border
         while end > 0, SpeechWindows.isSpace(text.character(at: end - 1)) || [0xA0, 0x202F, 0x2009].contains(text.character(at: end - 1)) { end -= 1 }
-        return end > 0 && text.character(at: end - 1) == 46
+        return end > 0 && [46, 45, 0x2010, 0xAD].contains(text.character(at: end - 1))
     }
     /// Whether the voice would say something else if the text were cut here.
     static func isInsideExpression(_ text: NSString, at border: Int, language: String) -> Bool {
@@ -123,6 +123,12 @@ nonisolated private enum SpeechWindows {
     }()
     private static func isTrigger(_ index: Int, _ units: [UInt16], run: Int, _ vocabulary: SpeechVocabulary) -> Bool {
         let unit = units[index]
+        if run > 0, unit == 45 || unit == 0x2010 {
+            // A word cut at the end of a line.
+            var next = index + 1
+            while next < units.count, units[next] == 32 || units[next] == 9 { next += 1 }
+            if next < units.count, isSpace(units[next]) { return true }
+        }
         func isUpper(_ index: Int) -> Bool { index < units.count && (65...90).contains(units[index]) }
         if unit < 128 {
             if ascii[Int(unit)] { return true }
@@ -827,7 +833,8 @@ nonisolated private struct SpeechWriter {
         var offset = 0
         for scalar in scalars { offsets.append(offset); offset += scalar.value > 0xFFFF ? 2 : 1 }
         offsets.append(offset)
-        s = scalars; place = offsets; kinds = scalars.map(Kind.of); count = scalars.count; v = vocabulary
+        // PDFs write hyphens as U+2010. For the voice both are the same.
+        s = scalars.map { $0 == "\u{2010}" ? "-" : $0 }; place = offsets; kinds = scalars.map(Kind.of); count = scalars.count; v = vocabulary
         out.reserveCapacity(count + count / 4); words.reserveCapacity(count / 5)
     }
 
@@ -930,11 +937,11 @@ nonisolated private struct SpeechWriter {
             if end > start { words.append(.init(spoken: NSRange(location: start, length: end - start), source: source)) }
         }
     }
-    /// Takes a word over as it is, without its soft hyphens.
-    private mutating func copy(_ a: Int, _ b: Int) {
+    /// Takes a word over as it is, without its soft hyphens and line breaks.
+    private mutating func copy(_ a: Int, _ b: Int, without breaks: [Range<Int>] = []) {
         beginWord(expansion: false)
         let start = length
-        for k in a..<b where kinds[k] != .invisible { put(s[k]) }
+        for k in a..<b where kinds[k] != .invisible && !breaks.contains(where: { $0.contains(k) }) { put(s[k]) }
         words.append(.init(spoken: NSRange(location: start, length: length - start), source: NSRange(location: place[a], length: place[b] - place[a])))
         beforeLast = last; last = (a, b)
         i = b
@@ -993,6 +1000,34 @@ nonisolated private struct SpeechWriter {
         // Wrapped lines are 50 to 120 characters long. Shorter ones are headings, longer ones are paragraphs.
         return line < 50 || line > 120
     }
+    /// Where the next line starts, if a hyphen at `k` ends this one.
+    private func lineAfterHyphen(_ k: Int) -> Int? {
+        guard at(k) == "-" || at(k) == "\u{AD}" else { return nil }
+        var next = k + 1, breaks = 0
+        while next < count, next - k < SpeechWindows.reach, kinds[next] == .space || kinds[next] == .newline || kinds[next] == .invisible {
+            if kinds[next] == .newline, !(s[next] == "\r" && at(next + 1) == "\n") { breaks += 1 }
+            next += 1
+        }
+        return breaks == 1 && isWord(next) ? next : nil
+    }
+    /// Where a word goes on that was cut at the end of a line: "Kranken-⏎versicherung". The hyphen
+    /// belongs to the word in "Vor-⏎und Nachteile", "E-⏎mail", "PDF-⏎only" and "Nord-⏎Süd".
+    private func continuation(from a: Int, _ e: Int) -> Int? {
+        guard !inCode, let next = lineAfterHyphen(e) else { return nil }
+        if at(e) == "\u{AD}" { return next }
+        guard e - a > 1, kinds[e - 1] == .lower, kinds[next] == .lower else { return nil }
+        let second = text(next, runEnd(next))
+        if Self.conjunctions.contains(second) { return nil }
+        if v.code == "en", Self.englishFirstParts.contains(text(a, e).lowercased()) { return nil }
+        if v.code == "fr", Self.frenchSecondParts.contains(second) { return nil }
+        return next
+    }
+    /// "Vor- und Nachteile": the hyphen stands for the rest of the word.
+    private static let conjunctions: Set<String> = Set("und oder bzw beziehungsweise sowie bis noch als wie aber statt and or to but nor et ou à y o e u en of och eller og".split(separator: " ").map(String.init))
+    private static let englishFirstParts: Set<String> = Set("well self half two three twenty thirty forty fifty sixty seventy eighty ninety".split(separator: " ").map(String.init))
+    private static let frenchSecondParts: Set<String> = Set("il elle ils elles on ce je tu nous vous moi toi lui leur là ci même être t".split(separator: " ").map(String.init))
+    private mutating func beginWrappedLine(at next: Int) { lineStart = next; lineWords = words.count; lineHasTab = false }
+
     private static let bullets: Set<Unicode.Scalar> = ["•", "◦", "▪", "▫", "‣", "⁃", "∙", "·", "●", "○", "■", "□", "–", "—", "-", "*", "+", ">"]
     private func bulletEnd(_ k: Int) -> Int? { Self.bullets.contains(at(k)) && kind(k + 1) == .space ? k + 1 : nil }
     private func orderedMarker(_ k: Int) -> Bool {
@@ -1032,7 +1067,12 @@ nonisolated private struct SpeechWriter {
 
     private mutating func word() {
         let a = i
-        var e = runEnd(a)
+        var e = runEnd(a), breaks: [Range<Int>] = []
+        while let next = continuation(from: a, e) { breaks.append(e..<next); e = runEnd(next) }
+        if let last = breaks.last {
+            beginWrappedLine(at: last.upperBound); copy(a, e, without: breaks)
+            return
+        }
         if v.expands {
             if address(a) || abbreviation(a, e) || initials(a) || shortcut(a, e) || speed(a, e) || code(a, e) { return }
         }
@@ -2011,6 +2051,11 @@ nonisolated private struct SpeechWriter {
         let c = s[i], a = i
         let end = run(of: c), before = isGap(i - 1) || ["(", "[", "\"", "„", "="].contains(at(i - 1)) || (at(i - 1) == "“" && v.code != "de")
         if c == "-", at(end) == ">" { _ = pauseHere(end - i + 1); return }
+        // "Nord-⏎Süd" is one word on two lines.
+        if c == "-", end == i + 1, isLetter(i - 1), let next = lineAfterHyphen(i), !Self.conjunctions.contains(text(next, runEnd(next))) {
+            beginWrappedLine(at: next); punctuation(); i = next
+            return
+        }
         // Rules made of dashes, and the dashes in front of a command line flag.
         if end - i > 2 { gap = true; skip(to: end); return }
         if c == "-", before, isLetter(end) { skip(to: end); return }

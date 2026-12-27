@@ -93,7 +93,12 @@ import Foundation
         .init("de", "jane@example.com und https://www.example.de/pfad", "jane ät example Punkt com und example Punkt DE"),
         .init("de", "0711 123456, 1½ Stunden, 16:9, §5", "null sieben eins eins, eins zwei drei vier fünf sechs, eineinhalb Stunden, 16 zu 9, Paragraf 5"),
         .init("de", "Überschrift\nGrüße 👩🏽‍💻 & Küsse", "Überschrift. Grüße und Küsse"),
-        .init("de", "Der 1. FC Köln, im 2. OG", "Der erste FC Köln, im zweiten OG")
+        .init("de", "Der 1. FC Köln, im 2. OG", "Der erste FC Köln, im zweiten OG"),
+        // Words cut at the end of a line
+        .init("de", "Die Kranken-\nversicherung und die Donau\u{AD}\n  dampf\u{2010}\r\nschifffahrt", "Die Krankenversicherung und die Donaudampfschifffahrt"),
+        .init("de", "Ein- und Ausgang, Vor-\nund Nachteile, be- \noder entladen", "Ein- und Ausgang, Vor- und Nachteile, be- oder entladen"),
+        .init("de", "Nord-\nSüd, E-\nMail, PDF-\nfähig, UTF-\n8", "Nord-Süd, E-Mail, PDF-fähig, UTF-8"),
+        .init("de", "Ein Haus -\nund ein Garten-\n\nzaun", "Ein Haus - und ein Garten- zaun")
     ]
     static let others: [Example] = [
         .init("fr", "Le 27/12/2026 à 14h30, 2×, 1,75×, 512 Go, 5,50 €, ⌘⇧S", "Le 27 décembre 2026 à 14 heures 30, 2 fois, 1 virgule 75 fois, 512 gigaoctets, 5 euros 50, Commande Majuscule S"),
@@ -105,12 +110,21 @@ import Foundation
         // No vocabulary: clean up, but add no foreign words.
         .init("nl", "Dit is 50% van 1.2.3 🎉 ⌘S\n\nKop", "Dit is 50% van 1.2.3 S. Kop")
     ]
+    static let wrapped: [Example] = [
+        .init("en", "The infor-\nmation is well-\nknown and forty-\ntwo", "The information is well-known and forty-two"),
+        .init("fr", "La possi-\nbilité existe, dit-\nil", "La possibilité existe, dit-il"),
+        .init("nl", "De ver-\nzekering", "De verzekering")
+    ]
+    @Test func aWordOnTwoLinesKeepsItsPlace() {
+        #expect(Self.mapping("Die Kranken-\nversicherung zahlt", "de") == ["Die|Die", "Krankenversicherung|Kranken-\nversicherung", "zahlt|zahlt"])
+        #expect(Self.mapping("Vor-\nund", "de") == ["Vor|Vor", "und|und"])
+    }
     @Test func aCutInsideAnExpressionIsNoticed() {
         func inside(_ text: String, _ language: String = "de") -> Bool {
             let border = text.firstIndex(of: "|")!.utf16Offset(in: text)
             return SpokenText.isInsideExpression(text.replacingOccurrences(of: "|", with: "") as NSString, at: border, language: language)
         }
-        for text in ["am 27. |Dezember", "z.\u{202F}|B. Milch", "z. B. |Milch", "ca. |30 Euro", "10 |MB", "Johann S. |Bach", "J. |R. R. Tolkien", "Prof. |Dr. Meier", "500 v. |Chr."] {
+        for text in ["am 27. |Dezember", "z.\u{202F}|B. Milch", "z. B. |Milch", "ca. |30 Euro", "10 |MB", "Johann S. |Bach", "J. |R. R. Tolkien", "Prof. |Dr. Meier", "Kranken-\n|versicherung", "500 v. |Chr."] {
             #expect(inside(text), "\(text)")
         }
         for text in ["Das waren 27. |Dann ging er.", "Plan B. |Dann weiter.", "Brot usw. |Danach mehr.", "Ein- |und Ausgang", "Er kam. |Sie ging.", "Satz eins, |Satz zwei"] {
@@ -145,7 +159,7 @@ import Foundation
             }
         }
     }
-    @Test(arguments: english + german + others) func expands(_ example: Example) {
+    @Test(arguments: english + german + others + wrapped) func expands(_ example: Example) {
         #expect(SpokenText(example.source, language: example.language).text == example.text)
     }
 
@@ -239,7 +253,7 @@ import Foundation
         return nil
     }
     private static let languages = ["en", "de", "fr", "es", "it", "pt", "ja"]
-    private static let pieces = (english + german + others + ambiguous).flatMap { $0.source.split(separator: " ").map(String.init) } + ["\n", "\n\n", "\t", "\r\n", "\u{A0}", "\u{202F}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{301}", ".", ",", "-", "–", "/", ":", "€", "$", "%", "×", "x", "°", "⌘", "→", "0", "1", "27", "2026", "S", "am", "Uhr", "Dezember", "(", ")", "\"", "'", "@", "#", "&", "🎉", "👩🏽‍💻", "½", "²"]
+    private static let pieces = (english + german + others + ambiguous).flatMap { $0.source.split(separator: " ").map(String.init) } + ["\n", "\n\n", "\t", "\r\n", "-\n", "\u{AD}\n", "\u{2010}\n", "\u{A0}", "\u{202F}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{301}", ".", ",", "-", "–", "/", ":", "€", "$", "%", "×", "x", "°", "⌘", "→", "0", "1", "27", "2026", "S", "am", "Uhr", "Dezember", "(", ")", "\"", "'", "@", "#", "&", "🎉", "👩🏽‍💻", "½", "²"]
 
     @Test(arguments: 0..<8) func generatedTextKeepsEveryPlaceValid(_ seed: Int) {
         var random = Generator(state: UInt64(seed))
