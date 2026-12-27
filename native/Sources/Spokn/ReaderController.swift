@@ -62,18 +62,20 @@ final class ReadingTextView: NSTextView {
 final class WelcomeView: NSView {
     private let detail = Design.label("", size: 17, color: Palette.quiet)
     let paste: NSButton, access: NSButton, natural: NSButton
+    private let mark = NSImageView(image: Design.wave(height: 34))
+    private let stack: NSStackView
     init(target: AnyObject, paste: Selector, access: Selector, natural: Selector) {
         self.paste = Design.bordered("Paste and Read   ⌘V", target: target, action: paste)
         self.access = Design.bordered("Allow Selection Access…", target: target, action: access)
         self.natural = Design.bordered("", target: target, action: natural)
+        let title = Design.label("Read selected text", size: 26, weight: .semibold)
+        let buttons = Design.stack([self.natural, self.paste, self.access], spacing: 8); buttons.alignment = .centerX
+        stack = Design.stack([mark, title, detail, buttons], spacing: 12)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let mark = NSImageView(image: Design.wave(height: 34)); mark.contentTintColor = Palette.accent; mark.setAccessibilityElement(false)
-        let title = Design.label("Read selected text", size: 26, weight: .semibold)
+        mark.contentTintColor = Palette.accent; mark.setAccessibilityElement(false)
         detail.maximumNumberOfLines = 4; detail.lineBreakMode = .byWordWrapping; detail.alignment = .center
         detail.preferredMaxLayoutWidth = 400
-        let buttons = Design.stack([self.natural, self.paste, self.access], spacing: 8); buttons.alignment = .centerX
-        let stack = Design.stack([mark, title, detail, buttons], spacing: 12)
         stack.alignment = .centerX; stack.setCustomSpacing(18, after: mark); stack.setCustomSpacing(22, after: detail)
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -82,6 +84,13 @@ final class WelcomeView: NSView {
         ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    /// A low panel keeps every button and gives up the ornament.
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        let low = size.height > 0 && size.height < 300
+        guard mark.isHidden != low else { return }
+        mark.isHidden = low; stack.setCustomSpacing(low ? 8 : 22, after: detail)
+    }
     func show(_ message: String?) { detail.stringValue = message ?? "Select text in any app and press ⌘⇧S." }
     var message: String { detail.stringValue }
 }
@@ -125,7 +134,7 @@ final class ReaderController: NSViewController, NSPopoverDelegate {
         textView = ReadingTextView(frame: .zero, textContainer: container)
         super.init(nibName: nil, bundle: nil)
         self.speech.onClearWord = { [weak self] in self?.guide.mark(word: nil) }
-        self.speech.onSentence = { [weak self] in self?.guide.mark(sentence: $0) }
+        self.speech.onSentence = { [weak self] in self?.guide.mark(sentence: $0); self?.updateProgress() }
         self.speech.onWord = { [weak self] in self?.highlight($0) }
         self.speech.onDestination = { [weak self] in self?.highlight($0, waiting: true) }
         self.speech.onChange = { [weak self] in self?.updatePlayback() }

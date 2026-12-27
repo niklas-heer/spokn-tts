@@ -564,6 +564,40 @@ import AppKit
         #expect(reader.strip.play.isHiddenOrHasHiddenAncestor)
     }
 
+    @Test func theSmallestWelcomePageShowsEveryButton() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.showWelcome(message: "Spokn needs permission to read your highlighted text. Click Enable Selection Access below, enable Spokn, then return to your text and press ⌘⇧S. You can also paste here with ⌘V.")
+        for button in [reader.welcome.natural, reader.welcome.paste, reader.welcome.access] { button.isHidden = false }
+        reader.welcome.natural.title = "Download the natural voice Alba   920 MB"
+        for size in [NSSize(width: 420, height: 280), NSSize(width: 640, height: 448)] {
+            reader.view.setFrameSize(size); reader.view.layoutSubtreeIfNeeded()
+            for view in [reader.welcome.natural, reader.welcome.paste, reader.welcome.access] {
+                #expect(reader.welcome.bounds.contains(view.convert(view.bounds, to: reader.welcome)), "\(size)")
+            }
+        }
+    }
+    @Test func theMarginMarkKeepsItsDistanceToTheEdge() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.load(CapturedText(content: NSAttributedString(string: "A thought to read. Another one follows it."), source: "Test")); defer { reader.speech.stop() }
+        for (width, x) in [(420.0, 8.0), (640.0, 13.0)] {
+            reader.view.setFrameSize(NSSize(width: width, height: 448)); reader.view.layoutSubtreeIfNeeded()
+            #expect(abs(reader.highlightLayout.marginMark.minX + reader.textView.textContainerOrigin.x - x) < 0.01)
+        }
+    }
+    @Test func theOutlineGoesWhenTheVoiceMovesOn() throws {
+        _ = NSApplication.shared
+        let reader = FloatingPanelController().reader
+        reader.load(CapturedText(content: NSAttributedString(string: "A thought to read. Another one follows it."), source: "Test")); defer { reader.speech.stop() }
+        let document = reader.speech.document
+        reader.speech.onDestination?(document.words[0])
+        #expect(reader.highlightLayout.marks.waiting)
+        reader.speech.onSentence?(document.sentences[1])
+        #expect(!reader.highlightLayout.marks.waiting); #expect(reader.highlightLayout.marks.word.isEmpty)
+        #expect(reader.highlightLayout.sentence == document.sentences[1])
+    }
+
     @Test func thePageNeverMovesForControlsOrMessages() throws {
         _ = NSApplication.shared
         let reader = FloatingPanelController().reader

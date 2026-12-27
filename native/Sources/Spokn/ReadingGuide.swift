@@ -114,7 +114,9 @@ nonisolated final class ReadingLayoutManager: NSLayoutManager {
         }
         guard let first = lines.first ?? marks.sentence.first else { return .zero }
         let bottom = (lines.last ?? first).maxY
-        return NSRect(x: -21, y: first.minY + 2, width: 3, height: max(8, bottom - first.minY - 4))
+        // Beside the text, but never glued to the edge of a narrow panel.
+        let side = textContainers.first?.textView?.textContainerOrigin.x ?? 34
+        return NSRect(x: max(-21, 8 - side), y: first.minY + 2, width: 3, height: max(8, bottom - first.minY - 4))
     }
 }
 
@@ -158,16 +160,19 @@ final class ReadingGuide: NSObject {
     // MARK: Marks
     func mark(sentence: NSRange?) {
         guard sentence != layout.sentence else { return }
+        // The voice is past the word it started with, although no word has a time yet.
+        if layout.marks.waiting, let word = layout.word, let sentence, !NSLocationInRange(word.location, sentence) { mark(word: nil) }
         redraw { layout.sentence = sentence; layout.marks.sentence = sentence.map(layout.highlightRects) ?? [] }
         layout.marks.sentenceAlpha = 1
         if sentence != nil, !reducesMotion(), wordTime > 0.16 { layout.marks.sentenceAlpha = 0; startFade(sentence: true, word: false) }
         voiceMoved(to: layout.marks.sentence.first)
+        if layout.word == nil, let currentLine { follow(currentLine) }
     }
     func mark(word: NSRange?, waiting: Bool = false) {
         let now = CACurrentMediaTime()
         guard let word else {
             glide = nil
-            redraw { layout.word = nil; layout.marks.word = [] }
+            redraw { layout.word = nil; layout.marks.word = []; layout.marks.waiting = false }
             return
         }
         if word == layout.word, waiting == layout.marks.waiting {
