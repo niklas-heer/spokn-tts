@@ -403,6 +403,8 @@ import AppKit
         ["Die Kranken-\nversicherung zahlt nicht. ", "Die Pflege\u{AD}\nversicherung auch nicht."],
         ["See Fig. 3 and No. 5. ", "He read J. R. R. Tolkien at home."],
         ["The letter was from Vitamin C. ", "It helps."],
+        ["Meet me at Main St.\n", "Parking is free."],
+        ["Am Montag besuche ich Dr.\nMüller in Berlin. ", "Er liest gern."],
         ["We use vitamin C.\n", "Vitamin D is important too."],
         ["Take Vitamin C. ", "Doctors recommend it daily."],
         ["I live on Main St. ", "Yesterday it rained."],

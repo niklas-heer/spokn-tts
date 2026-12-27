@@ -114,6 +114,7 @@ import Foundation
         .init("en", "The infor-\nmation is well-\nknown and forty-\ntwo", "The information is well-known and forty-two"),
         .init("en", "The organi-\nsation uses evi-\ndence-based medicine and colour-\nful kilo-\nmetres", "The organisation uses evidence-based medicine and colourful kilometres"),
         .init("en", "An up-\nto-date, one-\nto-one, black-\nand-white guide", "An up-to-date, one-to-one, black-and-white guide"),
+        .init("en", "Both pre-\nand post-war care, more-or-\nless, by an act-\nor", "Both pre- and post-war care, more-or-less, by an actor"),
         .init("fr", "Un va-\net-vient constant", "Un va-et-vient constant"),
         .init("nl", "Wat zijn de voor-\nen nadelen", "Wat zijn de voor- en nadelen"),
         .init("sv", "Vilka för-\noch nackdelar", "Vilka för- och nackdelar"),

@@ -339,7 +339,7 @@ nonisolated private struct SpeechVocabulary: Sendable {
         let next = after.drop { $0.isWhitespace }.prefix { $0.isLetter || $0 == "." }
         guard let first = next.first, first.isUppercase else { return false }
         let isStarter = starters?.contains(String(next.prefix { $0.isLetter }))
-        if Self.titles.contains(word) { return isStarter != true }
+        if Self.titles.contains(word) { return isStarter != true && !(isShortLine && Self.ambiguousTitles.contains(word)) }
         guard word.count == 1, word.first?.isUppercase == true else { return false }
         if next.dropFirst().first == "." { return true }
         if isShortLine { return false }
@@ -347,6 +347,8 @@ nonisolated private struct SpeechVocabulary: Sendable {
         if let kind, Self.lettered.contains(kind) { return false }
         return isStarter == false
     }
+    /// "Mo. bis Fr.⏎Samstag", "Main St.⏎Parking"
+    private static let ambiguousTitles: Set<String> = ["Fr", "St"]
     private static let titles: Set<String> = ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Dipl", "Ing", "Sr", "Sra", "Mme"]
     /// "Vitamin C." and "Blutgruppe A." end with a letter, not with a name.
     private static let lettered: Set<String> = Set("vitamin plan type typ group gruppe blutgruppe class klasse option part teil section abschnitt point punkt appendix anhang band team haus gate hepatitis firma firm company".split(separator: " ").map(String.init))
@@ -1065,8 +1067,10 @@ nonisolated private struct SpeechWriter {
             let first = text(a, e).lowercased(), end = runEnd(next)
             if Self.englishFirstParts.contains(first) { return nil }
             if let words = Self.englishWords {
+                // "pre-⏎and postwar" is no "preand", but "act-⏎or" is an actor.
+                if isConjunction(next) { return words.contains(first + second) ? next : nil }
                 // No list has every word, but two halves that aren't words are one: "organi-⏎sation", "evi-⏎dence-based".
-                if !words.contains(first) || !words.contains(second) || Self.englishEndings.contains(second) { return next }
+                if !words.contains(first) || !words.contains(second) || (Self.englishEndings.contains(second) && at(a - 1) != "-") { return next }
                 return words.contains(first + second) && !(at(end) == "-" && isLetter(end + 1)) ? next : nil
             }
         }

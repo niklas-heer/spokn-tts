@@ -238,7 +238,7 @@ nonisolated enum ClauseSplitter {
                 parts.append(Part(range: from..<to, cut: .word)); from = to
                 if from < end, text[from].isWhitespace { from = text.index(after: from) }
             }
-            if from < end { parts.append(Part(range: from..<end, cut: cut(after: text[from..<end], before: next.map { text[$0...] }))) }
+            if from < end { parts.append(Part(range: from..<end, cut: cut(after: text[from..<end], before: next.map { text[$0...] }, opens: parts.last.map { $0.cut == .sentence } ?? true))) }
             start = end
         }
         return parts
@@ -246,7 +246,7 @@ nonisolated enum ClauseSplitter {
     /// A no-break space holds an expression together.
     private static func breaks(_ character: Character) -> Bool { character.isWhitespace && character != "\u{A0}" && character != "\u{202F}" }
     private static let conjunctions: Set<Substring> = ["und", "oder", "aber", "denn", "sondern", "weil", "dass", "wenn", "and", "or", "but", "because", "that", "when", "which", "et", "ou", "mais", "que", "y", "o", "pero", "e", "ma", "che", "mas"]
-    private static func cut(after word: Substring, before rest: Substring?) -> Cut {
+    private static func cut(after word: Substring, before rest: Substring?, opens: Bool) -> Cut {
         guard let next = rest?.first else { return .sentence }
         let closers: Set<Character> = ["\"", "'", ")", "]", "”", "“", "’", "»", "«"]
         let bare = word.prefix(through: word.lastIndex { !closers.contains($0) } ?? word.index(before: word.endIndex))
@@ -255,8 +255,8 @@ nonisolated enum ClauseSplitter {
         case ".":
             // "Dr. Müller", "J. Smith" and "5. mal" go on.
             let name = bare.dropLast().drop { !$0.isLetter && !$0.isNumber }
-            // "She turned 25. Her friends …"
-            if (1...2).contains(name.count), name.allSatisfy(\.isNumber) { return SpokenText.startsSentence(String(rest!.prefix { $0.isLetter })) ? .sentence : .never }
+            // "She turned 25. Her friends …", but "1. The first rule"
+            if (1...2).contains(name.count), name.allSatisfy(\.isNumber) { return !opens && SpokenText.startsSentence(String(rest!.drop { !$0.isLetter && !$0.isWhitespace && !$0.isNumber }.prefix { $0.isLetter })) ? .sentence : .never }
             return next.isLowercase || name.count == 1 || ["Dr", "Prof", "Hr", "Fr", "St", "Mr", "Mrs", "Ms", "Nr"].contains(name) ? .never : .sentence
         case ",", ";", ":", "–", "—": return .clause
         case "-" where word.count == 1: return .clause

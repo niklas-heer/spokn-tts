@@ -530,6 +530,8 @@ nonisolated extension SystemRandomNumberGenerator { static func seeded(_ seed: I
         #expect(pieces.allSatisfy { $0.count <= 110 })
         #expect(pieces[0].hasSuffix("gekostet hat."))
         #expect(ClauseSplitter.split("Kurz.") == ["Kurz."])
+        #expect(ClauseSplitter.split("My younger sister just turned 25. Her friends organized a wonderful surprise dinner at her favorite place in town.")[0].hasSuffix("25."))
+        #expect(ClauseSplitter.split("Here are the rules. 1. The first rule is very long and has lots of words so it must be split somewhere in the middle of the sentence.").allSatisfy { !$0.hasSuffix("1.") })
         #expect(ClauseSplitter.split(" … ").isEmpty)
         let endless = String(repeating: "a", count: 250)
         #expect(ClauseSplitter.split(endless).joined() == endless)
