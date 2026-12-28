@@ -46,6 +46,8 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$artifact"
 # The appcast lists only this release: every installed version updates straight to the newest one.
 tools="$root/.build/artifacts/sparkle/Sparkle/bin"
 mkdir -p "$temporary/appcast"
+# generate_appcast would add to the file of the last release.
+rm -f "$artifact_dir/appcast.xml"
 cp "$artifact" "$temporary/appcast/"
 "$tools/generate_appcast" --account "$sparkle_account" \
   --download-url-prefix "https://github.com/niklas-heer/spokn-tts/releases/download/v$version/" \
