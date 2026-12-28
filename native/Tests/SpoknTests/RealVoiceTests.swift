@@ -3,9 +3,13 @@ import AppKit
 @testable import Spokn
 
 /// Opt-in checks with the real models and the real audio clock. Set SPOKN_SILENT=1
-/// to run them without sound. `SPOKN_VERIFY_VOICES=en` picks a language.
+/// to run them without sound. `SPOKN_VERIFY_VOICES=en` picks a language, `SPOKN_VERIFY_ENGINE=supertonic` an engine.
 @Suite(.serialized) @MainActor struct RealVoiceTests {
     nonisolated static let language = ProcessInfo.processInfo.environment["SPOKN_VERIFY_VOICES"] ?? ""
+    static var voices: [NaturalVoice] {
+        let engine = ProcessInfo.processInfo.environment["SPOKN_VERIFY_ENGINE"]
+        return NaturalVoice.voices(for: language).filter { engine == nil || $0.engine.rawValue == engine }
+    }
     static let texts = [
         "en": "The team spent most of the autumn rebuilding the import pipeline, because the old one silently dropped rows whenever a supplier changed the order of the columns. Nobody noticed until the quarterly report came out wrong. We then compared three months of invoices by hand, which took two people the better part of a week and turned up eleven missing deliveries. The new version checks every file before it touches the database, and it tells you in plain words what it could not read.",
         "de": "Das Team hat den Import im Herbst fast komplett neu gebaut, weil die alte Version stillschweigend Zeilen verlor, sobald ein Lieferant die Reihenfolge der Spalten änderte. Niemand bemerkte es, bis der Quartalsbericht falsch war. Danach haben wir die Rechnungen aus drei Monaten von Hand verglichen, was zwei Leute fast eine Woche gekostet hat. Die neue Version prüft jede Datei, bevor sie die Datenbank anfasst, und sagt in klaren Worten, was sie nicht lesen konnte."
@@ -16,8 +20,7 @@ import AppKit
     }
     @Test(.enabled(if: !language.isEmpty)) func startsFastJumpsFastAndKeepsUp() async throws {
         let text = try #require(Self.texts[Self.language])
-        let engine = ProcessInfo.processInfo.environment["SPOKN_VERIFY_ENGINE"]
-        let voice = try #require(NaturalVoice.voices(for: Self.language).first { engine == nil || $0.engine.rawValue == engine })
+        let voice = try #require(Self.voices.first)
         var document = ReadingDocument(attributedText: NSAttributedString(string: text))
         let reader = NeuralReader()
         defer { reader.stop() }
@@ -72,7 +75,7 @@ import AppKit
         defer { controller.stop(); defaults.removePersistentDomain(forName: suite) }
         let text = Self.language == "de" ? "Dies ist ein längerer Absatz, mit dem wir das Abspielen und das Markieren der Wörter prüfen." : "This is a longer passage to check playback, word marks and a change of speed while we listen."
         controller.load(ReadingDocument(attributedText: NSAttributedString(string: text)))
-        controller.selectVoice(NaturalVoice.voices(for: Self.language).first(where: NeuralReader().isInstalled)?.identifier)
+        controller.selectVoice(try #require(Self.voices.first(where: NeuralReader().isInstalled)).identifier)
         var words: [NSRange] = []
         controller.onWord = { words.append($0) }
         controller.start()
