@@ -67,7 +67,8 @@ test("the production configuration needs a Worker name and keeps it out of Git",
     assert.equal(config.main, "../worker.mjs");
     assert.equal(config.assets.directory, "../dist");
     assert.equal(config.assets.binding, "ASSETS");
-    assert.ok(config.assets.run_worker_first.includes("/alba.wav"));
+    assert.ok(config.assets.run_worker_first.includes("/june.m4a"));
+    assert.ok(config.assets.run_worker_first.includes("/voices/*"));
     assert.deepEqual(config.ratelimits, [{ name: "EVENT_LIMIT", namespace_id: "16122081", simple: { limit: 120, period: 60 } }]);
     assert.deepEqual([config.workers_dev, config.preview_urls], [false, false]);
     assert.deepEqual(config.routes, [{ pattern: "spokn.nheer.io", custom_domain: true }]);
@@ -79,10 +80,10 @@ test("the production configuration needs a Worker name and keeps it out of Git",
 });
 
 test("the player can probe, seek and replay the recording without counters", async () => {
-  const url = "https://spokn.nheer.io/alba.wav";
+  const url = "https://spokn.nheer.io/voices/mara.m4a";
   const ASSETS = { fetch: async (target) => {
     assert.equal(target, url);
-    return new Response("0123456789", { headers: { "Content-Type": "audio/wav" } });
+    return new Response("0123456789", { headers: { "Content-Type": "audio/mp4" } });
   } };
   const get = (range, method = "GET") => worker.fetch(
     new Request(url, { method, headers: range ? { Range: range } : {} }), { ASSETS },

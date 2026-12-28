@@ -22,14 +22,14 @@ a:hover { color: var(--clay) }
 button,input { cursor: pointer; font: inherit; color: inherit }
 button { border: 0; background: none; padding: 0 }
 :focus-visible { outline: 3px solid var(--clay); outline-offset: 3px }
-header,.install,footer { width: min(1120px,90%); margin: auto }
+header,.install,.cast,.log,footer { width: min(1120px,90%); margin: auto }
 header,nav,.brand,.titlebar,.titlebar span,.buttons,.controls,.position,.rate label,.command,footer div {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 header { padding: 22px 0 10px }
-nav { gap: clamp(14px,3vw,34px); font-weight: 580; font-size: .96rem }
+nav { gap: clamp(14px,3vw,34px); font-weight: 580; font-size: .96rem; white-space: nowrap }
 nav a,.brand,.button { text-decoration: none }
 .brand { font-size: 1.45rem; font-weight: 680; letter-spacing: -.05em; gap: .38em }
 .brand img { filter: drop-shadow(0 2px 3px #55382023) }
@@ -78,7 +78,7 @@ input { width: 100%; margin: 0; accent-color: var(--clay); display: block; heigh
 .caption a:hover { color: #ffcdac }
 .install { display: grid; grid-template-columns: 1fr 1.12fr; align-items: center; gap: 6vw; padding: 92px 0 }
 h2 { font-size: clamp(2.4rem,3.4vw,3.25rem) }
-.install p,.voices p { margin: 18px 0; color: var(--muted) }
+.install p,.closing p { margin: 18px 0; color: var(--muted) }
 .install .button { margin-top: 10px }
 .install .fine { margin: 9px 0 24px }
 figure { margin: 0; text-align: center }
@@ -87,13 +87,40 @@ figure img { width: 100%; height: auto; border-radius: 3% / 5%; box-shadow: 0 28
 .command button { font-size: .88rem; color: var(--clay); font-weight: 640; min-height: 48px }
 code { padding: 12px 0; font-size: .83rem; overflow-wrap: anywhere }
 #clipboard { display: block; min-height: 22px }
-.voices { text-align: center; padding: 0 16px 70px }
-.voices p { max-width: 565px; margin: 22px auto 0; text-wrap: pretty }
-.voices a { display: inline-block; margin: 5px 13px; font-weight: 590; color: var(--clay) }
+.closing { text-align: center; padding: 0 16px 70px }
+.closing p { max-width: 565px; margin: 22px auto 0; text-wrap: pretty }
+.closing a { display: inline-block; margin: 5px 13px; font-weight: 590; color: var(--clay) }
 footer { border-top: 1px solid var(--edge); padding: 28px 0 40px }
 footer div { flex-wrap: wrap; gap: 12px 22px; color: var(--ink); font-size: 1rem }
 footer strong { margin-right: auto }
 footer p { margin-top: 16px; max-width: 92ch }
+.cast { padding: 88px 0 0; text-align: center }
+.cast > p { color: var(--muted); margin: 18px auto 0; max-width: 565px; text-wrap: balance }
+.cast .fine { min-height: 1.53em; margin-top: 16px }
+.languages { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 40px; margin-top: 34px; text-align: left }
+h3 { margin: 0 0 12px; font-size: 1rem; font-weight: 650; letter-spacing: -.01em }
+.languages ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.voice { width: 100%; height: 100%; display: grid; grid-template-columns: 44px 1fr; column-gap: 14px; align-items: center; text-align: left; text-decoration: none; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 18px; background: var(--card) }
+.voice::before { content: ""; grid-row: 1 / 3; width: 44px; height: 44px; border-radius: 50%; background: var(--clay) }
+.voice { position: relative }
+.voice::after { content: ""; position: absolute; left: 33px; top: calc(50% - 8px); width: 14px; height: 16px; background: var(--card); clip-path: polygon(0 0,100% 50%,0 100%) }
+.voice.playing::after { left: 31px; clip-path: polygon(0 0,36% 0,36% 100%,64% 100%,64% 0,100% 0,100% 100%,0 100%) }
+.voice:hover { border-color: var(--clay); color: inherit }
+.voice.playing { background: var(--sweep); border-color: var(--clay) }
+.voice strong { align-self: end; font-size: 1.08rem; line-height: 1.3 }
+.voice span { align-self: start; color: var(--muted); font-size: .875rem; line-height: 1.35 }
+.log { max-width: 760px; padding: 56px 0 72px }
+.log h1 { font-size: clamp(2.7rem,5vw,4.2rem) }
+.log > p { color: var(--muted); margin-top: 16px }
+.log article { border-top: 1px solid var(--edge); margin-top: 44px; padding-top: 36px }
+.log h2 { font-size: clamp(1.9rem,3vw,2.5rem) }
+.log time { display: block; margin-top: 8px }
+.log h3 { margin: 30px 0 8px; font-size: 1.1rem }
+.log article p { margin-top: 12px; text-wrap: pretty }
+.log ul { margin: 10px 0 0; padding-left: 1.2em }
+.log li { margin-top: 8px; text-wrap: pretty }
+.log code { padding: 0; font-size: .88em }
+.log figure { margin: 28px 0 8px }
 @media(max-width:1020px) {
   .scene::after { background-size: 100% 37.5vw }
   .install { gap: 5vw; padding: 60px 0; grid-template-columns: 1fr 1fr }
@@ -112,6 +139,8 @@ footer p { margin-top: 16px; max-width: 92ch }
   .scene .lead { margin-bottom: clamp(78px,17vw,138px) }
 }
 @media(max-width:790px) {
+  .cast { padding-top: 60px }
+  .languages { grid-template-columns: 1fr }
   .install { display:block; max-width: 560px }
   figure { margin-top: 28px }
   .lead { margin: 16px auto 28px }
@@ -120,7 +149,8 @@ footer p { margin-top: 16px; max-width: 92ch }
 @media(max-width:540px) {
   .brand { font-size: 1.22rem }
   .brand img { width: 36px; height: 36px }
-  nav { font-size: .86rem }
+  nav { font-size: .9rem }
+  nav .github { display: none }
   .button { padding: .7em 1em }
   .scene { padding-top: 23px; padding-bottom: 22px }
   h1 { font-size: clamp(2.68rem,10vw,3.15rem); max-width: 8em }
@@ -141,7 +171,13 @@ footer p { margin-top: 16px; max-width: 92ch }
   #status { font-size: .8rem }
   .caption { width: fit-content; margin: 18px auto 0; font-size: .805rem }
 }
+@media(max-width:440px) {
+  .languages ul { grid-template-columns: 1fr }
+}
 @media(max-width:363px) {
+  .brand img { width: 30px; height: 30px }
+  nav { gap: 10px; font-size: .84rem }
+  nav .button { padding-inline: 12px }
   .reader { padding: 14px }
   .controls { flex-wrap: wrap; justify-content: center }
   .rate { width: 100% }

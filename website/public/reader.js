@@ -17,16 +17,17 @@ count("view");
 for (const link of document.querySelectorAll("[data-event]"))
   link.onclick = () => count(link.dataset.event);
 
-// Parakeet word onsets in seconds, grouped by the original sentences.
+// When June starts each word, in seconds, grouped by sentence. Spokn’s engine notes the times itself.
 const onsets = [
-  [0, .32, .48, .64, 1.12, 1.36, 1.6],
-  [2.08, 2.4, 2.72, 2.96, 3.28, 3.76, 4, 4.64, 4.88, 4.96, 5.36, 5.68, 6.08],
-  [6.96, 7.44, 7.6, 8.24, 8.48, 8.8, 9.28, 9.92],
-  [10.48, 10.8, 11.28, 11.52, 11.68, 12, 12.4, 12.72, 13.2, 13.36],
+  [0, .31, .4, .5, .96, 1.22, 1.5],
+  [2.64, 2.84, 3.09, 3.44, 3.73, 4.06, 4.31, 5.19, 5.41, 5.46, 5.72, 6.24, 6.57],
+  [7.78, 8.28, 8.36, 8.92, 9.17, 9.39, 9.85, 10.17],
+  [10.94, 11.19, 11.59, 11.96, 12.2, 12.43, 12.84, 13.04, 13.49, 13.65],
 ];
 const times = onsets.flat();
 const sentences = [...document.querySelectorAll(".passage span")];
 const audio = one("#audio");
+const sample = new Audio();
 const statusLine = one("#status");
 const play = one("#play");
 const speed = one("#speed");
@@ -95,6 +96,7 @@ function failed() {
 
 function start() {
   if (audio.ended) audio.currentTime = 0;
+  sample.pause();
   audio.play().catch(error => {
     if (error.name !== "AbortError") failed();
   });
@@ -164,6 +166,44 @@ render();
 audio.controls = false;
 one("#transport").hidden = false;
 if (audio.error) failed();
+
+// The samples are links without JavaScript. With it they play in place, one at a time.
+let speaker;
+for (const link of document.querySelectorAll(".voice")) {
+  const button = document.createElement("button");
+  const name = link.querySelector("strong").textContent;
+  button.type = "button";
+  button.className = "voice";
+  button.append(...link.childNodes);
+  button.setAttribute("aria-pressed", "false");
+  button.onclick = () => {
+    if (speaker === button && !sample.paused) return sample.pause();
+    if (speaker !== button) {
+      silence();
+      speaker = button;
+      sample.src = link.href;
+    }
+    audio.pause();
+    sample.play().catch(error => {
+      if (error.name !== "AbortError") one("#sample").textContent = "Couldn’t play " + name + ".";
+    });
+  };
+  link.replaceWith(button);
+}
+function silence() {
+  speaker?.classList.remove("playing");
+  speaker?.setAttribute("aria-pressed", "false");
+}
+sample.onplaying = () => {
+  speaker.classList.add("playing");
+  speaker.setAttribute("aria-pressed", "true");
+  one("#sample").textContent = speaker.querySelector("strong").textContent + " is reading.";
+  count("play");
+};
+sample.onpause = sample.onended = () => {
+  silence();
+  one("#sample").textContent = "";
+};
 
 const copy = one("#copy");
 copy.hidden = false;

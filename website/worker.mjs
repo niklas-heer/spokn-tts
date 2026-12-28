@@ -1,9 +1,9 @@
-// The static host returned the entire WAV for range probes. Serve the
-// browser's requested slice of this one small, fixed recording instead.
+// The static host returned entire recordings for range probes. Serve the
+// browser's requested slice of these few small, fixed recordings instead.
 async function recording(request, assets) {
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
-  const source = await assets.fetch(new URL("/alba.wav", request.url).href);
+  const source = await assets.fetch(new URL(new URL(request.url).pathname, request.url).href);
   if (source.status !== 200) return source;
   const headers = new Headers(source.headers);
   headers.set("Accept-Ranges", "bytes");
@@ -38,7 +38,7 @@ const ignore = () => new Response(null, { status: 204 });
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/alba.wav") return recording(request, env.ASSETS);
+    if (/^\/(voices\/)?[a-z]+\.m4a$/.test(url.pathname)) return recording(request, env.ASSETS);
     const action = /^\/_events\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (!actions.has(action) || url.search)
       return new Response(null, { status: 404 });

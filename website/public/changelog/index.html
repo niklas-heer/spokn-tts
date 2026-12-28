@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What’s new in Spokn</title>
+  <meta name="description" content="What changed in each version of Spokn, the Mac app that reads selected text aloud.">
+  <link rel="canonical" href="https://spokn.nheer.io/changelog/">
+  <meta property="og:url" content="https://spokn.nheer.io/changelog/">
+  <meta property="og:title" content="What’s new in Spokn">
+  <meta property="og:description" content="Eight new voices for English and German, a faster start and a reader that looks like the page you copied from.">
+  <meta property="og:image" content="https://spokn.nheer.io/reader-light.png">
+  <meta property="og:image:alt" content="The floating Spokn reader with an active sentence and one word highlighted">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="44" height="44">Spokn</a>
+    <nav aria-label="Main">
+      <a href="/changelog/" aria-current="page">What’s new</a>
+      <a class="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a>
+      <a class="button" href="/#install">Get Spokn</a>
+    </nav>
+  </header>
+  <main class="log">
+    <h1>What’s new</h1>
+    <p>Spokn tells you when there is an update. You can also choose <strong>Check for Updates…</strong> in its menu.</p>
+
+    <article id="v0.5.0" aria-labelledby="t050">
+      <h2 id="t050">Spokn 0.5</h2>
+      <time class="fine" datetime="2026-12-28">December 28, 2026</time>
+      <p>New voices, a faster start and a reader that is easier to follow.</p>
+
+      <h3>Eight new voices for English and German</h3>
+      <p>June, Ruth, Henry and Owen read English. Mara, Ida, Anton and Hannes read German, and they get the English words in it right. They run on your Mac’s graphics processor and work offline. <a href="/#voices">Listen to all eight</a>.</p>
+      <p>The new voices are one download of 1.4 GB. The Supertonic voices are also new and need less space, about 680 MB. They speak 24 languages. Apple’s voices still work without any download.</p>
+
+      <h3>It starts right away</h3>
+      <p>On the two Macs I tested, a new voice starts about a tenth of a second after you press the shortcut. Jumping to another word is just as quick. You can change the speed in the middle of a word.</p>
+
+      <figure>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="/reader-dark.png">
+          <img src="/reader-light.png" width="1280" height="896" loading="lazy" alt="The new reader with a heading, a link, a list and code. The current sentence is tinted and the word being read is marked.">
+        </picture>
+      </figure>
+
+      <h3>Easier on your eyes</h3>
+      <ul>
+        <li>The line being read stays in the middle of the page. If you scroll away, <strong>Follow</strong> takes you back.</li>
+        <li>Text looks like it did where you copied it, with fonts, colours, code, tables, quotes and pictures. Markdown is laid out too.</li>
+        <li>Shortcuts, units, versions and numbers are spoken in full. The text on screen stays as it is.</li>
+      </ul>
+
+      <h3>Before you update</h3>
+      <ul>
+        <li><strong>Automatic</strong> now picks the best natural voice you have downloaded. It used to pick an Apple voice. A voice you chose yourself stays.</li>
+        <li>Marius and Cosette are gone, and Alba now only reads English. If you used one of them, Spokn picks another voice for you.</li>
+      </ul>
+      <p><a href="https://github.com/niklas-heer/spokn-tts/releases/tag/v0.5.0">Download 0.5.0 on GitHub ↗</a></p>
+    </article>
+
+    <article id="v0.4.0" aria-labelledby="t040">
+      <h2 id="t040">Spokn 0.4</h2>
+      <time class="fine" datetime="2026-09-23">September 23, 2026</time>
+      <p>Spokn became a small floating panel, rebuilt from scratch for the Mac.</p>
+      <ul>
+        <li>The first voices that run on your Mac: Alba, Jürgen and others from Kyutai’s Pocket TTS.</li>
+        <li>Apple checks every release, so the app opens without extra steps. Spokn finds and installs updates by itself.</li>
+        <li>Launchers such as <a href="https://github.com/niklas-heer/Keywink">Keywink</a> can start, pause and stop a reading through <code>spokn://</code> links.</li>
+        <li>Spokn starts when you log in, so the shortcut is always ready. You can turn that off in the menu.</li>
+      </ul>
+      <p><a href="https://github.com/niklas-heer/spokn-tts/releases/tag/v0.4.0">0.4.0 on GitHub ↗</a></p>
+    </article>
+
+    <article id="v0.1.0" aria-labelledby="t010">
+      <h2 id="t010">Spokn 0.1</h2>
+      <time class="fine" datetime="2025-12-04">December 4, 2025</time>
+      <p>The first version: select text, press <strong>Command Shift S</strong> and follow the highlighted words while an Apple voice reads.</p>
+      <p><a href="https://github.com/niklas-heer/spokn-tts/releases/tag/v0.1.0">0.1.0 on GitHub ↗</a></p>
+    </article>
+  </main>
+  <footer>
+    <div><strong>Spokn by Niklas Heer</strong><a href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a><a href="https://nheer.io/?v=1">More projects ↗</a></div>
+  </footer>
+</body>
+</html>

@@ -2,11 +2,13 @@
 
 [Try the reader](https://spokn.nheer.io/#demo). Choose a word to start there, or press Play. While paused, choosing a word moves the highlight and keeps playback paused. The previous and next buttons jump between sentences. Change the speed from 0.5× to 2× in 0.25× steps.
 
-With the page focused, Space toggles playback and the left and right arrows change sentences. Tab into the text to move between words with the arrows and choose one with Enter. Without JavaScript, the browser provides audio controls and the transcript stays visible.
+With the page focused, Space toggles playback and the left and right arrows change sentences. Tab into the text to move between words with the arrows and choose one with Enter. Eight samples let visitors hear the English and German voices. Only one recording plays at a time. Without JavaScript, the browser provides audio controls, the samples are links and the transcript stays visible.
+
+The [changelog](public/changelog/index.html) lists every release. Add an entry with the id `v<version>` before a release. The build stops if the version in [Info.plist](../native/Info.plist) has none.
 
 ## Build and test
 
-Use Node.js 24 or later and npm from the repository root. Building needs no Swift compiler or voice models. The build copies the icon and screenshots from [docs/images](../docs/images) and draws the waveform from the recording.
+Use Node.js 24 or later and npm from the repository root. Building needs no Swift compiler or voice models. The build copies the icon and screenshots from [docs/images](../docs/images) and draws the waveform from [peaks.json](peaks.json).
 
 ```sh
 mise run site
@@ -17,15 +19,15 @@ mise run test-site
 
 The browser tests serve files from `website/dist` with the production content security policy. They check playback, jumps, speed, keyboard and touch controls, narrow screens, accessibility and event requests. Playwright intercepts the requests locally.
 
-The Worker serves byte ranges for `/alba.wav` so browsers can jump to a word. The static host returned the full recording even when WebKit asked for two bytes. The browser tests use the same Worker code locally. Keep this clip short because the Worker reads it into memory to serve a range.
+The Worker serves byte ranges for the recordings so browsers can jump to a word. The static host returned the full recording even when WebKit asked for two bytes. The browser tests use the same Worker code locally. Keep the clips short because the Worker reads one into memory to serve a range.
 
-## Recording and timing
+## Recordings and timing
 
-Spokn generated both clips in [the pronunciation review](../docs/voice-review.md) using the [English examples](../native/Tests/SpoknTests/VoiceReviewTests.swift). The 14-second [sample](public/alba.wav) joins `en-ordinary-raw-2-1.wav` and `en-shortcut-expanded-2-1.wav` with 320 milliseconds of silence. The recording uses 24 kHz mono, 16-bit PCM.
+Spokn's own engine made all recordings with [ZONOS3-Mini](../docs/embedded-voices.md) on December 28, 2026, in 44.1 kHz mono. June reads the [passage](public/june.m4a), and each voice introduces itself in [voices](public/voices). All have a loudness of -20 LUFS and are AAC files with 96 kbit/s. A second speech model wrote them down again, word for word.
 
-[Fluid Inference](https://huggingface.co/FluidInference/pocket-tts-coreml) converted [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts) to Core ML. [Alba MacKenna](https://huggingface.co/kyutai/tts-voices#alba-mackenna) made the source recordings for the Alba voice. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) covers the model weights and source recordings. See [Spokn’s notices](../native/Resources/ThirdPartyNotices.txt).
+The engine notes when it says each word. These times are in [reader.js](public/reader.js), and [peaks.json](peaks.json) has the heights of the 168 bars of the waveform. The browser uses the actual audio position at every speed. When replacing the passage, replace both too. A new recording has another pace.
 
-The word timings come from a local transcription with [Parakeet TDT v3](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v3) and `parakeet-mlx` 0.8.2. The first token of each word supplies the time in [reader.js](public/reader.js). Timings are approximate. The browser uses the actual audio position at every speed. When replacing the clip, regenerate the timings too. Fresh synthesis can change the pace.
+The footer of the site names the recordings behind the voices and their licences. See also [Spokn’s notices](../native/Resources/ThirdPartyNotices.txt).
 
 ## Daily totals
 

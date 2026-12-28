@@ -6,7 +6,7 @@
 
 A little space to listen. Select text anywhere, press **⌘⇧S**, and a quiet floating panel reads it aloud beside your work. The text looks like it did where you copied it. A marker moves with the voice from word to word, and the page follows along.
 
-[Try the reader in your browser](https://spokn.nheer.io/#demo). Listen to Alba, choose a word to jump to it and change the reading speed.
+[Try the reader in your browser](https://spokn.nheer.io/#demo). Listen to June, choose a word to jump to it and change the reading speed.
 
 <p align="center">
   <picture>

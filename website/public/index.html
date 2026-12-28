@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spokn · Read selected text aloud on your Mac</title>
-  <meta name="description" content="Select a passage and listen as Spokn highlights each word. Try the reader here, then use local voices on your Mac.">
+  <meta name="description" content="Select a passage and listen as Spokn highlights each word. Try the reader and its new English and German voices here, then use them offline on your Mac.">
   <link rel="canonical" href="https://spokn.nheer.io/">
   <meta property="og:url" content="https://spokn.nheer.io/">
   <meta property="og:title" content="Spokn · A little space to listen">
@@ -20,7 +20,8 @@
   <header>
     <a class="brand" href="/"><img src="/icon.png" alt="" width="44" height="44">Spokn</a>
     <nav aria-label="Main">
-      <a data-event="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a>
+      <a href="/changelog/">What’s new</a>
+      <a class="github" data-event="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a>
       <a class="button" href="#install">Get Spokn</a>
     </nav>
   </header>
@@ -36,13 +37,13 @@
             </svg>
             Spokn
           </span>
-          <span>Alba <b>·</b> English <b>·</b> Pocket TTS</span>
+          <span>June <b>·</b> English</span>
         </div>
         <div class="passage" id="passage">
           <p><span>This is a quiet moment to listen.</span> <span>The words should sound clear and natural, with a short pause between sentences.</span></p>
           <p><span>Select a paragraph and press Command Shift S.</span> <span>Press Command V to paste it, or Escape to dismiss.</span></p>
         </div>
-        <audio id="audio" preload="auto" src="/alba.wav" controls aria-label="Alba reading the passage"></audio>
+        <audio id="audio" preload="auto" src="/june.m4a" controls aria-label="June reading the passage"></audio>
         <div id="transport" hidden>
           <div class="position" aria-hidden="true">
             <span id="elapsed">0:00</span>
@@ -79,7 +80,33 @@
           <p id="status" role="status">Press play or choose a word to start.</p>
         </div>
       </div>
-      <p class="caption">A 14-second recording from Spokn. <a href="/alba.wav">Open audio</a></p>
+      <p class="caption">A short recording from Spokn. <a href="/june.m4a">Open audio</a></p>
+    </section>
+    <section class="cast" id="voices" aria-labelledby="cast">
+      <h2 id="cast">Eight new voices.</h2>
+      <p>They read English and German, and they run on your Mac. Choose one to hear it.</p>
+      <div class="languages">
+        <div>
+          <h3 id="english">English</h3>
+          <ul aria-labelledby="english">
+            <li><a class="voice" href="/voices/june.m4a"><strong>June</strong> <span>Clear and calm</span></a></li>
+            <li><a class="voice" href="/voices/ruth.m4a"><strong>Ruth</strong> <span>Low and expressive</span></a></li>
+            <li><a class="voice" href="/voices/henry.m4a"><strong>Henry</strong> <span>Deep, British</span></a></li>
+            <li><a class="voice" href="/voices/owen.m4a"><strong>Owen</strong> <span>Deep, Scottish</span></a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 id="german">German</h3>
+          <ul aria-labelledby="german">
+            <li><a class="voice" href="/voices/mara.m4a"><strong>Mara</strong> <span>Lively, a little low</span></a></li>
+            <li><a class="voice" href="/voices/ida.m4a"><strong>Ida</strong> <span>Bright</span></a></li>
+            <li><a class="voice" href="/voices/anton.m4a"><strong>Anton</strong> <span>Deep and lively</span></a></li>
+            <li><a class="voice" href="/voices/hannes.m4a"><strong>Hannes</strong> <span>Deep and clear</span></a></li>
+          </ul>
+        </div>
+      </div>
+      <p class="fine" id="sample" role="status"></p>
+      <p>Spokn reads more languages too. Supertonic voices cover 24 of them, and Apple’s voices need no download.</p>
     </section>
     <section class="install" id="install" aria-labelledby="get">
       <div>
@@ -87,7 +114,7 @@
         <p>Open Spokn and select a paragraph in another app. Press <strong>Command Shift S</strong> and allow Accessibility access when prompted. Select the passage again and use the shortcut to start.</p>
         <p>Tap the space bar to pause. Jump between sentences with the arrow keys, or click a word to pick up there.</p>
         <a class="button" data-event="install" href="https://github.com/niklas-heer/spokn-tts/releases/latest">Download for macOS ↗</a>
-        <p class="fine">Apple silicon · macOS 14 or later</p>
+        <p class="fine">Version {{version}} · <a href="/changelog/">What’s new</a> · Apple silicon · macOS 14 or later</p>
         <div class="command">
           <code>brew install --cask niklas-heer/tap/spokn</code>
           <button type="button" id="copy" hidden>Copy</button>
@@ -98,15 +125,15 @@
         <a href="/reader-light.png" aria-label="Open a full-size screenshot of Spokn">
           <picture>
             <source media="(prefers-color-scheme: dark)" srcset="/reader-dark.png">
-            <img src="/reader-light.png" width="1440" height="960" loading="lazy" alt="The native Spokn reader highlighting the current word at 1.75 times speed">
+            <img src="/reader-light.png" width="1280" height="896" loading="lazy" alt="The Spokn reader with a heading, a link, a list and code. The current sentence is tinted and the word being read is marked.">
           </picture>
         </a>
-        <figcaption>Spokn for macOS at 1.75×</figcaption>
+        <figcaption>Text keeps the look it had where you copied it.</figcaption>
       </figure>
     </section>
-    <section class="voices" aria-labelledby="voices">
-      <h2 id="voices">Your words stay on your Mac.</h2>
-      <p>Use a system voice or download a Pocket TTS voice once. Spokn can then read offline. It restores your clipboard after copying a selection and keeps no reading history.</p>
+    <section class="closing" aria-labelledby="private">
+      <h2 id="private">Your words stay on your Mac.</h2>
+      <p>Download a voice once and Spokn reads offline. The new English and German voices take 1.4 GB together. No account, no cloud. It restores your clipboard after copying a selection and keeps no reading history.</p>
       <p><a data-event="docs" href="https://github.com/niklas-heer/spokn-tts/blob/main/docs/embedded-voices.md">How local voices work ↗</a>
       <a data-event="docs" href="https://github.com/niklas-heer/spokn-tts#automation">Automate with Keywink ↗</a></p>
     </section>
@@ -114,7 +141,7 @@
   <footer>
     <div><strong>Spokn by Niklas Heer</strong><a data-event="github" href="https://github.com/niklas-heer/spokn-tts">GitHub ↗</a><a href="https://nheer.io/?v=1">More projects ↗</a></div>
     <p>Daily totals count page views, plays, jumps, speed changes, installation actions and visits to the docs or GitHub. Each counts once per page. No cookies, text, playback positions or speed values.</p>
-    <p>Spokn synthesized the sample with <a href="https://github.com/kyutai-labs/pocket-tts">Kyutai Pocket TTS</a> via <a href="https://huggingface.co/FluidInference/pocket-tts-coreml">Fluid Inference</a>. It joins two clips using the Alba voice, based on recordings by <a href="https://huggingface.co/kyutai/tts-voices#alba-mackenna">Alba MacKenna</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+    <p>A computer speaks in all samples. Spokn made them with <a href="https://huggingface.co/Zyphra/ZONOS3-Mini">ZONOS3-Mini</a> by Zyphra (Apache 2.0). The voices are based on recordings from <a href="https://datashare.ed.ac.uk/handle/10283/3443">VCTK</a> and <a href="https://www.openslr.org/146/">CML-TTS</a> (both <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), <a href="https://huggingface.co/datasets/Thorsten-Voice/TV-44kHz-Full">Thorsten-Voice</a> and rhasspy’s Kathleen (both CC0). <a href="https://github.com/niklas-heer/spokn-tts/blob/main/docs/embedded-voices.md#the-zonos3-mini-voices">Who is behind each voice</a></p>
   </footer>
 </body>
 </html>

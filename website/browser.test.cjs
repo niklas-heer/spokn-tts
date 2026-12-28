@@ -25,14 +25,14 @@ async function open(browser, options, mode) {
       const url = new URL(route.request().url());
       if (url.protocol === "blob:") return route.continue();
       if (url.origin !== origin || url.pathname.startsWith("/_events/")) return route.abort();
-      const file = path.join(__dirname, "dist", url.pathname === "/" ? "index.html" : url.pathname);
+      const file = path.join(__dirname, "dist", url.pathname.replace(/\/$/, "/index.html"));
       // Media engines request byte ranges, including a two-byte probe in WebKit.
-      if (url.pathname === "/alba.wav") {
+      if (url.pathname.endsWith(".m4a")) {
         const { default: worker } = await import("./worker.mjs");
         const request = new Request(url, { headers: route.request().headers() });
         const response = await worker.fetch(request, {
           ASSETS: { fetch: async () => new Response(fs.readFileSync(file), {
-            headers: { "Content-Type": "audio/wav" },
+            headers: { "Content-Type": "audio/mp4" },
           }) },
         });
         return route.fulfill({
@@ -87,12 +87,12 @@ async function desktop(browser) {
     "https://github.com/niklas-heer/spokn-tts/releases/latest"]) {
     assert.ok(await page.locator('a[href="' + href + '"]').count(), href);
   }
-  await page.waitForFunction(() => document.querySelector("audio").duration === 14);
+  await page.waitForFunction(() => Math.abs(document.querySelector("audio").duration - 14.6) < .1);
   assert.equal(await page.locator("#passage button").count(), 38);
   assert.equal(await page.textContent(activeWord), "This");
   await accessibility(page);
   await page.keyboard.press("Space");
-  await page.waitForFunction(() => document.querySelector("audio").currentTime >= .72);
+  await page.waitForFunction(() => document.querySelector("audio").currentTime >= .6);
   await page.keyboard.press("Space");
   assert.ok(await page.evaluate(() => document.querySelector("audio").paused));
   assert.equal(await page.textContent(activeWord), "quiet");
@@ -107,7 +107,7 @@ async function desktop(browser) {
   assert.ok(await page.evaluate(() => document.querySelector("audio").paused));
   await word(page, "Select").click();
   assert.equal(await page.textContent(activeWord), "Select");
-  assert.equal(await page.evaluate(() => document.querySelector("audio").currentTime), 6.96);
+  assert.equal(await page.evaluate(() => document.querySelector("audio").currentTime), 7.78);
   await page.click("#next");
   assert.equal(await page.textContent(activeWord), "Press");
   assert.equal(await page.isDisabled("#next"), true);
@@ -132,10 +132,27 @@ async function desktop(browser) {
   for (const width of [320, 360, 390, 430, 540, 541, 768, 791, 900, 941, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     const overflow = await page.evaluate(() => Array.from(document.querySelectorAll(
-      "body, header, .titlebar, .position, .passage, .controls, .buttons, .rate, .install, .command, footer",
+      "body, header, .titlebar, .position, .passage, .controls, .buttons, .rate, .languages, .voice, .install, .command, footer",
     )).filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className || el.nodeName));
     assert.deepEqual(overflow, [], width + " " + overflow);
+    await header(page, width);
   }
+  // One sample at a time, and never together with the passage.
+  const pressed = () => page.locator('.voice[aria-pressed="true"] strong').allTextContents();
+  await page.click("#play");
+  await page.waitForSelector("#play.playing");
+  await page.click('.voice:has-text("Mara")');
+  await page.waitForSelector('.voice.playing:has-text("Mara")');
+  assert.ok(await page.evaluate(() => document.querySelector("audio").paused));
+  await page.click('.voice:has-text("Owen")');
+  await page.waitForSelector('.voice.playing:has-text("Owen")');
+  assert.deepEqual(await pressed(), ["Owen"]);
+  assert.equal(await page.textContent("#sample"), "Owen is reading.");
+  await page.click("#play");
+  await page.waitForSelector("#play.playing");
+  await page.waitForFunction(() => !document.querySelector(".voice.playing"));
+  assert.deepEqual(await pressed(), []);
+  await page.click("#play");
   if (live) {
     assert.equal((await page.request.get(origin + "/unknown-page/")).status(), 404);
     const res = await page.request.post(origin + "/_events/view", {
@@ -147,12 +164,41 @@ async function desktop(browser) {
   await page.close();
 }
 
+// Every link stays on one line, inside the header.
+async function header(page, width) {
+  const crowded = await page.evaluate(() => {
+    const box = document.querySelector("header");
+    return box.scrollWidth > box.clientWidth + 1 || Array.from(document.querySelectorAll("nav a"))
+      .some((a) => a.getBoundingClientRect().height > 48);
+  });
+  assert.equal(crowded, false, "header " + width);
+}
+
+async function changelog(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  if (!live) await page.route("**/*", (route) => {
+    const name = new URL(route.request().url()).pathname.replace(/\/$/, "/index.html");
+    return route.fulfill({ path: path.join(__dirname, "dist", name), headers: { "content-security-policy": policy } });
+  });
+  assert.equal((await page.goto(origin + "/changelog/")).status(), 200);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await accessibility(page);
+  }
+  for (const width of [320, 390, 540, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "changelog " + width);
+    await header(page, width);
+  }
+  await page.close();
+}
+
 async function touch(browser) {
   const page = await open(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await word(page, "Select").tap();
   await page.waitForFunction(() => {
     const a = document.querySelector("audio");
-    return !a.paused && a.currentTime > 7.65;
+    return !a.paused && a.currentTime > 8.5;
   });
   await page.tap("#play");
   assert.ok(await page.evaluate(() => document.querySelector("audio").paused));
@@ -167,6 +213,16 @@ async function touch(browser) {
   await page.tap("#play");
   await page.waitForFunction(() => document.querySelector("audio").currentTime > .45);
   assert.notEqual(await page.textContent(activeWord), "This");
+  await page.close();
+}
+
+async function samples(browser) {
+  const page = await open(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  assert.equal(await page.locator(".voice").count(), 8);
+  for (const name of await page.locator(".voice strong").allTextContents()) {
+    await page.tap(`.voice:has-text("${name}")`);
+    await page.waitForSelector(`.voice.playing:has-text("${name}")`);
+  }
   await page.close();
 }
 
@@ -214,9 +270,11 @@ async function privacy(browser) {
     try {
       if (engine === chromium) {
         await desktop(browser);
+        await changelog(browser);
         if (!live) await privacy(browser);
       }
       await touch(browser);
+      await samples(browser);
     } finally { await browser.close(); }
     assert.deepEqual(errors, []);
     console.log(engine.name(), live ? "live" : "local", "passed");
