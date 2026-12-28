@@ -214,7 +214,8 @@ import AppKit
                 let window = try #require(controller.window as? FloatingPanel)
                 var sent = false
                 integration.request(from: "Test") {
-                    try await MacIntegration.copySelection(from: board) {
+                    // With the text known, a busy Mac that delivers late doesn't change the result.
+                    try await MacIntegration.copySelection(from: board, expected: "Old") {
                         sent = true
                         Task { try? await Task.sleep(for: .milliseconds(30)); write("Old", to: board) }
                     }
@@ -236,6 +237,7 @@ import AppKit
                     if action != "empty paste" { #expect(controller.reader.speech.document.text == "New") }
                 }
                 try await Task.sleep(for: .milliseconds(200))
+                await eventually { board.string(forType: .string) == "Before" }
                 #expect(inbox.texts.isEmpty); #expect(inbox.failures == 0)
                 expectRestored(board)
             }
