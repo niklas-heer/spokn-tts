@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Spokn</title>
+<style>
+  :root {
+    --sky: #fffaef; --haze: #ffdfb6; --glow: #ffb264;
+    --high: #df6340; --low: #ffae63; --mist: #fff7e2; --birds: #81503b;
+    --far: #f3b57f; --ridge: #dc8c61; --hill: #b86f57; --slope: #887464;
+    --wood: #577668; --island: #30594e; --pine: #22473e; --near: #12362f;
+    --water: #ffdeb0; --deep: #93aa99; --glint: #fff9d6; --path: #f4a668;
+    --title: #202c26;
+    /* ReadingGuide.swift and Design.swift, scaled with the type. */
+    --ink: #272520; --sentence: #f6ede1; --word: #ffce96; --accent: #a44621;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --sky: #12282e; --haze: #774c4c; --glow: #ed9466;
+      --high: #fffbea; --low: #ffce8b; --mist: #f5b396; --birds: #ffdeb4;
+      --far: #b67260; --ridge: #905052; --hill: #643e46; --slope: #3f424b;
+      --wood: #294149; --island: #142d35; --pine: #0f272c; --near: #091a20;
+      --water: #cf8467; --deep: #21414d; --glint: #ffe3b7; --path: #fca767;
+      --title: #fff8eb;
+      --ink: #f4f1eb; --sentence: #38302b; --word: #79421f; --accent: #ffac7b;
+    }
+  }
+  body { margin: 0 }
+  main {
+    height: 100vh; position: relative; overflow: hidden; border-radius: 20px;
+    display: flex; flex-direction: column; align-items: center;
+    background: linear-gradient(var(--sky) 18%, var(--haze) 81%);
+  }
+  svg { position: absolute; width: 100%; height: 500px; top: calc(100% - 73px - 340px) }
+  .stars { display: none }
+  @media (prefers-color-scheme: dark) {
+    .stars { display: block }
+    .clouds { opacity: .48 }
+  }
+  h1 {
+    position: relative; display: flex; align-items: center; gap: .13em;
+    font: 500 108px/1 "Iowan Old Style", Palatino, Georgia, serif;
+    letter-spacing: -.055em; margin: 27px .05em 0 0; color: var(--title);
+  }
+  img { width: 1.02em; filter: drop-shadow(0 3px 2px #40230e26) drop-shadow(0 9px 10px #5125101f) }
+  p {
+    position: relative; margin: 25px 0 0 16px; white-space: pre;
+    color: var(--ink); background: var(--sentence); border-radius: .19em;
+    padding: 0 .095em; font: 455 30px/1.26 system-ui; letter-spacing: -.01em;
+  }
+  p::before {
+    content: ""; position: absolute; left: -.82em; top: .095em; bottom: .095em;
+    width: .14em; border-radius: 1em; background: var(--accent);
+  }
+  mark {
+    display: inline-block; padding: 0 .095em; margin: 0 -.095em;
+    color: inherit; background: var(--word); border-radius: .23em;
+    box-shadow: inset 0 -.095em var(--accent);
+  }
+  @media (min-height: 450px) {
+    main { border-radius: 0 }
+    .celestial { transform: translate(20px, 13px) }
+    .flock { transform: translate(2px, 17px) }
+    .reflection { transform: translateX(144px) }
+    svg { top: 87px }
+    h1 { font-size: 153px; margin-top: 47px }
+    p { font-size: 39px; margin-top: 33px }
+  }
+</style>
+<main>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -340 1000 500" aria-hidden="true">
+  <defs>
+    <radialGradient id="aura">
+      <stop stop-color="var(--glow)" stop-opacity=".85"/>
+      <stop offset="1" stop-color="var(--glow)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="disc" x2="0" y2="1">
+      <stop stop-color="var(--high)"/><stop offset="1" stop-color="var(--low)"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="var(--water)"/><stop offset=".82" stop-color="var(--deep)"/>
+    </linearGradient>
+    <path id="fir" d="M0-100Q-2-88-5-81L-3-82-9-67-6-69-14-55-8-58-17-41-10-44-20-26-12-29-23-10-2-14-2 0H2L2-13 22-10 13-27 19-25 10-45 16-42 9-57 14-55 6-69 9-68 3-81 5-80Z"/>
+    <path id="bird" d="M-12 0Q-5-1 0 5Q3-2 13-4" stroke="var(--birds)" stroke-width="2.1" fill="none" stroke-linecap="round"/>
+    <g id="bank">
+      <path d="M-4-31L53-15 80 0 135 14-4 16Z"/>
+      <use href="#fir" transform="translate(49 -6) scale(.31 .4)"/>
+      <use href="#fir" transform="translate(60 -3) scale(.29 .51)"/>
+      <use href="#fir" transform="translate(73 1) scale(.22 .27)"/>
+      <use href="#fir" transform="translate(83 7) scale(.27 .38)"/>
+      <use href="#fir" transform="translate(94 8) scale(.18 .23)"/>
+      <use href="#fir" transform="translate(101 10) scale(.14 .17)"/>
+    </g>
+    <g id="point">
+      <path d="M-8-16Q48 3 82 25T157 44L-8 49Z"/>
+      <use href="#fir" transform="translate(10 3) scale(.94 1.34)"/>
+      <use href="#fir" transform="translate(34 14) scale(.71 .84)"/>
+      <use href="#fir" transform="translate(53 23) scale(.63 1.08)"/>
+      <use href="#fir" transform="translate(71 25) scale(.43 .67)"/>
+      <use href="#fir" transform="translate(86 33) scale(.44 .5)"/>
+      <use href="#fir" transform="translate(102 36) scale(.25 .36)"/>
+      <use href="#fir" transform="translate(114 39) scale(.17 .25)"/>
+    </g>
+    <g id="shore">
+      <path d="M-5 7C76 36 57 58 138 72S216 118 360 134L454 167H-5Z"/>
+      <use href="#fir" transform="translate(4 46) scale(1.11 1.36)"/>
+      <use href="#fir" transform="translate(26 49) scale(.89 1.54)"/>
+      <use href="#fir" transform="translate(51 66) scale(.69 1.09)"/>
+      <use href="#fir" transform="translate(73 76) scale(.52 .69)"/>
+      <use href="#fir" transform="translate(92 79) scale(.55 .82)"/>
+      <use href="#fir" transform="translate(110 84) scale(.34 .48)"/>
+      <use href="#fir" transform="translate(126 90) scale(.39 .61)"/>
+      <use href="#fir" transform="translate(139 89) scale(.28 .38)"/>
+      <use href="#fir" transform="translate(154 95) scale(.26 .45)"/>
+      <use href="#fir" transform="translate(168 100) scale(.24 .31)"/>
+    </g>
+  </defs>
+  <g class="celestial">
+    <ellipse cx="125" cy="-84" rx="202" ry="176" fill="url(#aura)"/>
+    <g class="stars" fill="#ffefca">
+      <circle cx="70" cy="-215" r="1.5"/><circle cx="248" cy="-179" r="1.6"/>
+      <circle cx="752" cy="-221" r="1.2"/><circle cx="806" cy="-164" r="1.2"/>
+      <circle cx="937" cy="-182" r="1.6"/><circle cx="871" cy="-205" r=".9"/>
+      <circle cx="167" cy="-284" r="1.6"/><circle cx="830" cy="-265" r="1.5"/>
+      <path d="M164-192q0 6 5 6-5 0-5 6 0-6-5-6 5 0 5-6M893-164q0 6 5 6-5 0-5 6 0-6-5-6 5 0 5-6"/>
+    </g>
+    <circle cx="124" cy="-88" r="52" fill="url(#disc)"/>
+    <g class="clouds" fill="var(--mist)">
+      <path d="M-40-94Q9-97 27-97T60-101Q78-105 91-101C110-95 124-98 153-94ZM30-87Q51-89 84-88L121-87Z"/>
+      <path d="M88-72Q120-74 142-77Q157-79 166-76L188-72ZM819-73Q830-78 844-78T855-86Q880-90 898-84T1011-73Z"/>
+    </g>
+  </g>
+  <g class="flock">
+    <use href="#bird" transform="translate(811 -108) rotate(-9)"/>
+    <use href="#bird" transform="translate(850 -137) rotate(7) scale(.8)"/>
+    <use href="#bird" transform="translate(878 -116) rotate(13) scale(.55)"/>
+  </g>
+
+  <!-- The distant ridges flatten at the centre, just under the sentence. -->
+  <path fill="var(--far)" d="M0-103L41-88 65-91 121-51 151-58 196-46 235-52 321-29 367-33 421-27 496-33 559-23 642-36 709-30 791-53 813-56 862-77 903-64 963-87 1000-82V1H0Z"/>
+  <path fill="var(--ridge)" d="M0-83L48-74 112-48 141-51 184-34 233-46 327-27 415-20 518-26 604-18 645-23 682-20 804-51 832-48 864-63 912-47 1000-77V2H0Z"/>
+  <path fill="var(--hill)" d="M0-87Q71-56 125-38T240-27Q304-38 373-22T496-15Q554-23 660-11L782-34 853-42 930-62 952-61 1000-88V3H0Z"/>
+  <path fill="var(--slope)" d="M0-53Q45-55 137-28T279-19Q318-23 397-13T577-8C709-10 688-29 786-26S902-37 1000-69V2H0Z"/>
+  <path fill="var(--wood)" d="M0-44C82-36 110-8 174-12S241-14 327-7Q433-2 508-5T645-7Q766-19 818-14T1000-54V2H0Z"/>
+  <path fill="url(#water)" d="M0 0H1000V170H0Z"/>
+  <g class="reflection" transform="translate(124 0)">
+    <path fill="var(--path)" opacity=".8" d="M-55 0H49L34 4 44 7 20 10 55 16-16 20-33 17-67 15-43 11-52 7-24 5ZM-27 25H33L22 28H-19Z"/>
+    <path stroke="var(--glint)" stroke-width="2.5" stroke-linecap="round" d="M-41 3h64m6 0h9m-64 4h60m-79 4h58m-35 5h64m-98 5h29m10 0h49m-75 7h68m-53 6h35m-47 8h84m-92 10h49m-23 13h77m-79 16h42m-95 16h69"/>
+  </g>
+  <path stroke="var(--glint)" opacity=".54" stroke-width="1.5" stroke-linecap="round"
+        d="M218 9h52m7 0h8m-12 14h58m-92 16h33m3 14h79m-94 22h48m58-36h51m34-27h49m60 21h49m-13 25h99m42-50h67m15 0h28m-71 15h82m-60 12h52m-112 14h132m-90 29h26m11 0h91m-189 20h60"/>
+  <g fill="var(--island)">
+    <use href="#bank" transform="scale(.77 1)"/><use href="#bank" transform="translate(1000 0) scale(-1.3 1.1)"/>
+  </g>
+  <g fill="var(--pine)">
+    <use href="#point" transform="scale(.71 .84)"/><use href="#point" transform="translate(1000 0) scale(-1.1 1.04)"/>
+  </g>
+  <g fill="var(--near)">
+    <use href="#shore" transform="scale(.81 .92)"/>
+    <use href="#shore" transform="translate(1000 0) scale(-1.15 1.12)"/>
+  </g>
+</svg>
+<h1><img alt="" src="data:image/svg+xml;base64,ICON_DATA">Spokn</h1>
+<p></p>
+</main>
+<script>
+  const tagline = 'Hear any text on your Mac and follow along.'
+  const line = document.querySelector('p')
+  const word = document.createElement('mark')
+  const words = [...tagline.matchAll(/[\p{L}’']+/gu)]
+  const active = words.find(m => m[0].toLowerCase() === 'follow')
+    ?? words[Math.floor(words.length / 2)]
+  word.textContent = active[0]
+  line.append(tagline.slice(0, active.index), word, tagline.slice(active.index + active[0].length))
+  const limit = innerHeight >= 450 ? 854 : 566
+  let size = parseFloat(getComputedStyle(line).fontSize)
+  while (line.offsetWidth > limit && size > 1) line.style.fontSize = --size + 'px'
+</script>
+</html>
