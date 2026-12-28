@@ -61,7 +61,7 @@ kernel void quantized8s(device const uchar* file [[buffer(0)]], constant MatrixP
     device const uchar4* w = (device const uchar4*)(file + m.weight) + row * m.groups * 8 + i % 4;
     device const half* scales = (device const half*)(file + m.scales) + row * m.groups;
     device const half* biases = (device const half*)(file + m.biases) + row * m.groups;
-    device const float4* input = (device const float4*)x + (t + i / 4) * p.stride / 4 + i % 4;
+    device const float4* input = (device const float4*)x + min(t + i / 4, p.n - 1) * p.stride / 4 + i % 4;
     threadgroup const float* a = (threadgroup const float*)inputs + down * 16;
     threadgroup const float* b = (threadgroup const float*)weights + right * 16;
     simdgroup_float8x8 sums[4] = { simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0) };

@@ -170,6 +170,33 @@ import Testing
         }
         #expect(!ZonosFiles.areInstalled(in: folder))
     }
+    @Test func aFileOfAnotherSizeIsRefused() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Files without content take no space.
+        func write(_ source: ZonosFiles.Source, _ size: Int) throws {
+            let file = folder.appendingPathComponent(source.target)
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: UInt64(size)); try handle.close()
+        }
+        for source in ZonosFiles.sources { try write(source, source.packed) }
+        try ZonosFiles.checkSizes(in: folder)
+        let codec = ZonosFiles.sources[2]
+        try write(codec, codec.packed - 256)
+        let damage = try #require(throws: ZonosFiles.Damage.self) { try ZonosFiles.checkSizes(in: folder) }
+        #expect(damage.file.lastPathComponent == codec.target)
+    }
+    @Test func aBrokenNoteAboutADownloadCountsAsNothing() throws {
+        let folder = try folder(), file = folder.appendingPathComponent("a.download")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (count, expected) in [(Int64.min, 0), (-1, 0), (500, 500)] {
+            try (withUnsafeBytes(of: count) { Data($0) } + Data([1])).write(to: file.appendingPathExtension("rest"))
+            #expect(Download.loaded(at: file) == expected)
+        }
+        let model = ZonosFiles.sources[1]
+        #expect(ZonosFiles.space(for: [model], loaded: { _ in .max }) == model.packed + 200_000_000)
+    }
     @Test func theDiskOnlyNeedsRoomForWhatIsMissing() {
         let model = ZonosFiles.sources[1], codec = ZonosFiles.sources[2], reserve = 200_000_000
         #expect(ZonosFiles.space(for: [model], loaded: { _ in 0 }) == model.size + model.packed + reserve)

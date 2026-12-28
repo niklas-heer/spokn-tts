@@ -45,6 +45,7 @@ public final class ZonosModel {
     public static func isSupported(by device: MTLDevice) -> Bool { device.supportsFamily(.apple7) && device.hasUnifiedMemory }
 
     public init(folder: URL, kernels: Kernels) throws {
+        try ZonosFiles.checkSizes(in: folder)
         backbone = try Backbone(weights: folder.appendingPathComponent(ZonosFiles.model), pipelines: kernels.backbone, device: kernels.device)
         codec = try Codec(weights: folder.appendingPathComponent(ZonosFiles.codec), pipelines: kernels.codec, device: kernels.device, queue: backbone.queue)
         tokens = try TextTokens(folder.appendingPathComponent(ZonosFiles.tokenizer))
@@ -87,7 +88,7 @@ public final class ZonosModel {
         defer { backbone.drain(); decoding?.wait() }
         backbone.reset(); codec.reset()
         backbone.text = 4..<start
-        let reading = try backbone.read(rows, speaker: voice.numbers, settings: [6, 10, min(pace, 2 + utf8.count / 8)])
+        let reading = try backbone.read(rows, speaker: voice.numbers, settings: [6, 10, min(max(pace, 0), 30, 2 + utf8.count / 8)])
 
         let ids = backbone.ids.contents().assumingMemoryBound(to: Int32.self)
         let looks = backbone.alignment.contents().assumingMemoryBound(to: SIMD2<Float>.self)

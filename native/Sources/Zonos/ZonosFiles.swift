@@ -46,6 +46,14 @@ public enum ZonosFiles {
         sources.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.target).path) }
     }
 
+    /// The GPU reads whole tiles without looking where a file ends, so a file with another size is never used.
+    static func checkSizes(in folder: URL) throws {
+        for source in sources {
+            let file = folder.appendingPathComponent(source.target)
+            guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == source.packed else { throw Damage(file: file) }
+        }
+    }
+
     /// Downloads what is missing, checks it and packs it. What a canceled download has loaded is kept for the next one.
     public static func install(in folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
         let files = FileManager.default, missing = sources.filter { !files.fileExists(atPath: folder.appendingPathComponent($0.target).path) }
@@ -106,7 +114,7 @@ public enum ZonosFiles {
 }
 
 /// One big file. It goes on where it stopped when the connection breaks or somebody cancels.
-private final class Download: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+final class Download: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let source: URL, target: URL, progress: @Sendable (Int) -> Void
     /// What a new connection needs to go on, behind the number of bytes that are here already.
     private var rest: URL { target.appendingPathExtension("rest") }
@@ -118,8 +126,12 @@ private final class Download: NSObject, URLSessionDownloadDelegate, @unchecked S
     /// How much of a file is on the disk.
     static func loaded(at target: URL) -> Int {
         if let size = try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize { return size }
-        guard let known = try? Data(contentsOf: target.appendingPathExtension("rest")), known.count > 8 else { return 0 }
-        return Int(clamping: known.withUnsafeBytes { $0.loadUnaligned(as: Int64.self) })
+        return kept(at: target.appendingPathExtension("rest"))?.count ?? 0
+    }
+    private static func kept(at rest: URL) -> (count: Int, known: Data)? {
+        guard let all = try? Data(contentsOf: rest), all.count > 8 else { return nil }
+        let count = Int(all.withUnsafeBytes { $0.loadUnaligned(as: Int64.self) })
+        return count < 0 ? nil : (count, Data(all.dropFirst(8)))
     }
     private func keep(_ known: Data?) {
         guard let known else { return }
@@ -134,7 +146,7 @@ private final class Download: NSObject, URLSessionDownloadDelegate, @unchecked S
         defer { session.finishTasksAndInvalidate() }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let known = (try? Data(contentsOf: rest)).flatMap { $0.count > 8 ? Data($0.dropFirst(8)) : nil }
+                let known = Self.kept(at: rest)?.known
                 try? FileManager.default.removeItem(at: rest)
                 let task = known.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: source)
                 let canceled = lock.withLock { self.continuation = continuation; self.task = task; return isCanceled }
