@@ -4,25 +4,30 @@ import Foundation
 final class TextTokens {
     private struct Pair: Hashable { let a: Int32, b: Int32 }
     private struct Merge { let rank: Int32, result: Int32 }
+    /// How many pieces the table of the model holds.
+    private static let most = 8192
     private let bytes: [Int32], merges: [Pair: Merge], splitter: NSRegularExpression
 
     init(_ url: URL) throws {
         // Keys as NSString, because Swift strings with different code points can be equal.
-        guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any], let model = json["model"] as? [String: Any],
-              let vocabulary = model["vocab"] as? [NSString: Int], let list = model["merges"] as? [[NSString]] else { throw CocoaError(.fileReadCorruptFile) }
+        let data = try Data(contentsOf: url), damage = ZonosFiles.Damage(file: url)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let model = json["model"] as? [String: Any],
+              let vocabulary = model["vocab"] as? [NSString: Int], let list = model["merges"] as? [[NSString]],
+              // The GPU looks them up without asking.
+              vocabulary.values.allSatisfy((0..<Self.most).contains) else { throw damage }
         // Bytes without a visible character of their own are written as characters from U+0100 on.
         var next: UInt32 = 256
         bytes = try (0..<256).map { byte in
             let visible = (33...126).contains(byte) || (161...172).contains(byte) || (174...255).contains(byte)
             let scalar = Unicode.Scalar(visible ? UInt32(byte) : next)!
             if !visible { next += 1 }
-            guard let id = vocabulary[String(Character(scalar)) as NSString] else { throw CocoaError(.fileReadCorruptFile) }
+            guard let id = vocabulary[String(Character(scalar)) as NSString] else { throw damage }
             return Int32(id)
         }
         var merges: [Pair: Merge] = [:]
         merges.reserveCapacity(list.count)
         for (rank, pair) in list.enumerated() {
-            guard pair.count == 2, let a = vocabulary[pair[0]], let b = vocabulary[pair[1]], let result = vocabulary[pair[0].appending(pair[1] as String) as NSString] else { throw CocoaError(.fileReadCorruptFile) }
+            guard pair.count == 2, let a = vocabulary[pair[0]], let b = vocabulary[pair[1]], let result = vocabulary[pair[0].appending(pair[1] as String) as NSString] else { throw damage }
             merges[Pair(a: Int32(a), b: Int32(b))] = Merge(rank: Int32(rank), result: Int32(result))
         }
         self.merges = merges

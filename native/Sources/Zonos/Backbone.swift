@@ -1,4 +1,4 @@
-import Foundation
+import Accelerate
 import Metal
 
 /// The language model: it turns text and a voice into 15 rows of sound codes per second.
@@ -19,7 +19,7 @@ final class Backbone {
     private struct Matrix { var segments = (Segment(), Segment(), Segment(), Segment()); var count: UInt32 = 1, rows: UInt32 = 0, n: UInt32 = 1, stride: UInt32 = 0, outStride: UInt32 = 0 }
     private struct Half { var weight: UInt64, rows: UInt32, width: UInt32, n: UInt32 = 1, stride: UInt32, outStride: UInt32 }
     private struct Embed { var audio: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64), text: UInt64, n: UInt32 = 1, first: UInt32 = 0, eps: Float = 1e-5 }
-    private struct Mix { var queries: UInt64, norm: UInt64, router: UInt64 = 0, sources: UInt32, query: UInt32, n: UInt32 = 1, capacity: UInt32, eps: Float, hasRouter: UInt32 = 0 }
+    private struct Mix { var queries: UInt64, norm: UInt64, router: UInt64 = 0, sources: UInt32, query: UInt32, n: UInt32 = 1, eps: Float, hasRouter: UInt32 = 0 }
     private struct Delta { var taps: UInt64, decay: UInt64, shift: UInt64, norm: UInt64, n: UInt32 = 1 }
     private struct Attention { var temperature: UInt64, n: UInt32 = 1, position: UInt32 = 0, textStart: UInt32 = 0, textEnd: UInt32 = 0, alignment: UInt32 = 0 }
     private struct Dense { var up: UInt64, gate: UInt64, n: UInt32 = 1 }
@@ -33,19 +33,21 @@ final class Backbone {
     let device: MTLDevice, queue: MTLCommandQueue
     private let file: WeightFile, pipelines: [String: MTLComputePipelineState]
     private var layers: [Layer] = [], embedding: Embed, finalMix: Mix, head: Matrix
-    private let speakerMatrix: UInt64, speakerBias: [Float], conditions: [[[Float]]]
+    private let speakerMatrix: [Float], speakerBias: [Float], conditions: [[[Float]]]
     private let bank, mixed, routed, projection, hidden, wide, latent: MTLBuffer
     private let past: [MTLBuffer], memory: [MTLBuffer], keys: [MTLBuffer], values: [MTLBuffer]
     private let logits: MTLBuffer
     let ids, alignment: MTLBuffer
     private(set) var position = 0
+    private var latest: MTLCommandBuffer?
     /// The rows of the text, which the attention of the seventh layer follows while it speaks.
     var text = 0..<0
 
-    init(weights url: URL, device: MTLDevice) throws {
+    init(weights url: URL, pipelines: [String: MTLComputePipelineState], device: MTLDevice) throws {
         self.device = device
-        queue = device.makeCommandQueue()!
-        pipelines = try Pipelines.make(BackboneKernels.source, device: device)
+        guard let queue = device.makeCommandQueue() else { throw ZonosModel.Failure.memory }
+        self.queue = queue
+        self.pipelines = pipelines
         let file = try WeightFile(url, device: device)
         self.file = file
         func table(_ name: String, _ shape: [Int]) throws -> UInt64 { try file.table(name, shape) }
@@ -63,7 +65,7 @@ final class Backbone {
         let d = Self.width, eps: Float = 1e-5
         let queries = try table("attnres_q.weight", [Self.sources, d])
         func mix(_ query: Int, norm: String, router: String? = nil) throws -> Mix {
-            Mix(queries: queries, norm: try table(norm, [d]), router: try router.map { try table($0, [d]) } ?? 0, sources: UInt32(query + 1), query: UInt32(query), capacity: UInt32(Self.chunk), eps: eps, hasRouter: router == nil ? 0 : 1)
+            Mix(queries: queries, norm: try table(norm, [d]), router: try router.map { try table($0, [d]) } ?? 0, sources: UInt32(query + 1), query: UInt32(query), eps: eps, hasRouter: router == nil ? 0 : 1)
         }
         for i in 0..<Self.layers {
             let p = "blk.\(i)."
@@ -83,23 +85,23 @@ final class Backbone {
         finalMix = try mix(2 * Self.layers, norm: "output_norm.weight")
         let audio = try (0..<10).map { try file.table("audio_embd.\($0).weight", [Self.vocabulary, d], half: true) }
         embedding = Embed(audio: (audio[0], audio[1], audio[2], audio[3], audio[4], audio[5], audio[6], audio[7], audio[8], audio[9]), text: try file.table("text_embd.weight", [8197, d], half: true))
-        speakerMatrix = try half("speaker_proj.weight", [d, 192])
+        speakerMatrix = file.halves(at: try half("speaker_proj.weight", [d, 192]), d * 192)
         speakerBias = file.floats(at: try table("speaker_proj.bias", [d]), d)
         conditions = try [(0, 10), (1, 10), (2, 30)].map { name, unknown in
             let start = try table("cond_embd.\(name).weight", [unknown + 1, d])
             return (0...unknown).map { file.floats(at: start + UInt64($0 * d * 4), d) }
         }
 
-        func floats(_ count: Int, _ options: MTLResourceOptions = .storageModePrivate) -> MTLBuffer { device.makeBuffer(length: count * 4, options: options)! }
+        func floats(_ count: Int, _ options: MTLResourceOptions = .storageModePrivate) throws -> MTLBuffer { try device.buffer(count, options) }
         let n = Self.chunk, shared = MTLResourceOptions.storageModeShared
-        bank = floats(Self.sources * n * d, shared); mixed = floats(n * d, shared); routed = floats(n * d, shared)
-        projection = floats(n * 2056, shared); hidden = floats(n * 512, shared); wide = floats(n * 3072, shared); latent = floats(n * 320, shared)
-        logits = floats(Self.books * Self.vocabulary)
-        ids = floats(Self.capacity * 11, shared); alignment = floats(Self.capacity * 32, shared)
-        past = (0..<Self.layers).map { _ in floats(3 * 1536, shared) }
-        memory = (0..<Self.layers).map { _ in floats(4 * 128 * 128, shared) }
-        keys = (0..<2).map { _ in floats(Self.capacity * 128) }
-        values = (0..<2).map { _ in floats(Self.capacity * 128) }
+        bank = try floats(Self.sources * n * d, shared); mixed = try floats(n * d, shared); routed = try floats(n * d, shared)
+        projection = try floats(n * 2056, shared); hidden = try floats(n * 512, shared); wide = try floats(n * 3072, shared); latent = try floats(n * 320, shared)
+        logits = try floats(Self.books * Self.vocabulary)
+        ids = try floats(Self.capacity * 11, shared); alignment = try floats(Self.capacity * 32, shared)
+        past = try (0..<Self.layers).map { _ in try floats(3 * 1536, shared) }
+        memory = try (0..<Self.layers).map { _ in try floats(4 * 128 * 128, shared) }
+        keys = try (0..<2).map { _ in try floats(Self.capacity * 128) }
+        values = try (0..<2).map { _ in try floats(Self.capacity * 128) }
 
         head = try matrix([("output.weight", Self.books * Self.vocabulary)], width: d)
     }
@@ -115,51 +117,49 @@ final class Backbone {
 
     /// Reads the text. Rows 0 to 3 stand for the voice and three settings, whose vectors replace the usual ones:
     /// loudness and highest frequency from 0 to 10, speaking rate from 0 to 30. The last step means unknown.
-    func read(_ rows: [[Int32]], speaker: [Float], settings: [Int]) throws {
+    /// Steps can be added at once. Whoever waits for them waits for this too.
+    func read(_ rows: [[Int32]], speaker: [Float], settings: [Int]) throws -> [MTLCommandBuffer] {
         for (i, row) in rows.enumerated() { for (c, id) in row.enumerated() { ids.contents().assumingMemoryBound(to: Int32.self)[i * 11 + c] = id } }
-        let first = Run(self)
-        memcpy(hidden.contents(), speaker, 192 * 4)
-        first.start("speaker", speakerMatrix, [(hidden, 0), (latent, 0)])
-        first.encoder.dispatchThreads(MTLSize(width: Self.width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
-        first.finish(wait: true)
-        let projected = latent.contents().assumingMemoryBound(to: Float.self)
-        var front = [speakerBias.enumerated().map { projected[$0.offset] + $0.element }] + zip(conditions, settings).map { $0[$1] }
-        for i in front.indices {
-            let scale = 1 / (front[i].reduce(0) { $0 + $1 * $1 } / Float(Self.width) + 1e-5).squareRoot()
-            for k in front[i].indices { front[i][k] *= scale }
+        let width = vDSP_Length(Self.width)
+        var voice = speakerBias, square: Float = 0
+        vDSP_mmul(speakerMatrix, 1, speaker, 1, &voice, 1, width, 1, vDSP_Length(speaker.count))
+        vDSP_vadd(voice, 1, speakerBias, 1, &voice, 1, width)
+        for (i, row) in ([voice] + zip(conditions, settings).map { $0[$1] }).enumerated() {
+            vDSP_measqv(row, 1, &square, width)
+            var scale = 1 / (square + 1e-5).squareRoot()
+            vDSP_vsmul(row, 1, &scale, bank.contents().assumingMemoryBound(to: Float.self) + i * Self.width, 1, width)
         }
+        var parts: [MTLCommandBuffer] = []
         while position < rows.count {
-            let n = min(Self.chunk, rows.count - position)
-            if position == 0 { for (i, row) in front.enumerated() { memcpy(bank.contents() + i * Self.width * 4, row, Self.width * 4) } }
-            let run = Run(self)
+            let n = min(Self.chunk, rows.count - position), run = try Run(self)
             forward(run, n: n, skip: position == 0 ? 4 : 0, last: position + n == rows.count)
-            guard run.finish(wait: true).status == .completed else { throw ZonosModel.Failure() }
+            parts.append(finish(run))
         }
+        return parts
     }
 
     /// Adds steps to a command buffer. Each picks a row of codes from the scores of the row before it and reads it.
-    func steps(_ range: Range<Int>, sampling: Sampling) -> MTLCommandBuffer {
-        let run = Run(self)
+    func steps(_ range: Range<Int>, sampling: Sampling) throws -> MTLCommandBuffer {
+        let run = try Run(self)
         for step in range {
             pick(run, step: step, sampling: sampling)
             forward(run, n: 1, skip: 0, last: true)
         }
-        return run.finish(wait: false)
+        return finish(run)
     }
+
+    private func finish(_ run: Run) -> MTLCommandBuffer {
+        run.encoder.endEncoding(); run.commands.commit()
+        latest = run.commands
+        return run.commands
+    }
+    /// Waits until the GPU is done with the buffers. They are used again for the next text.
+    func drain() { latest?.waitUntilCompleted(); latest = nil }
 
     private final class Run {
         let model: Backbone
-        var commands: MTLCommandBuffer, encoder: MTLComputeCommandEncoder
-        init(_ model: Backbone) {
-            self.model = model
-            commands = model.queue.makeCommandBuffer()!
-            encoder = commands.makeComputeCommandEncoder()!
-        }
-        @discardableResult func finish(wait: Bool) -> MTLCommandBuffer {
-            encoder.endEncoding(); commands.commit()
-            if wait { commands.waitUntilCompleted() }
-            return commands
-        }
+        let commands: MTLCommandBuffer, encoder: MTLComputeCommandEncoder
+        init(_ model: Backbone) throws { self.model = model; (commands, encoder) = try model.queue.begin() }
         func start<T>(_ name: String, _ parameters: T, _ buffers: [(MTLBuffer, Int)]) {
             encoder.setComputePipelineState(model.pipelines[name]!)
             encoder.setBuffer(model.file.buffer, offset: 0, index: 0)
@@ -202,7 +202,7 @@ final class Backbone {
 
     private func forward(_ run: Run, n: Int, skip: Int, last: Bool) {
         let d = Self.width
-        func source(_ index: Int) -> Int { index * Self.chunk * d * 4 }
+        func source(_ index: Int) -> Int { index * n * d * 4 }
         embedding.first = UInt32(skip)
         run.start("embed", embedding, [(ids, position * 44), (bank, 0)])
         run.encoder.setThreadgroupMemoryLength(32, index: 0)
@@ -245,7 +245,7 @@ final class Backbone {
                 run.start("widen", expert, [(latent, 0), (wide, 0)])
                 run.rows(384 * n)
                 run.start("narrow", expert, [(latent, 0), (wide, 0), (hidden, 0)])
-                run.rows(64 * n)
+                run.rows(128 * n)
                 half(run, up, n: n, hidden, 0, bank, source(2 * i + 2))
             }
         }

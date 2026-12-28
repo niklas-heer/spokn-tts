@@ -161,6 +161,24 @@ import AppKit
         await eventually { speech.download?.fraction == 0.5 }
         try await body(speech, source, output)
     }
+    @Test func aDamagedVoiceIsReplacedAndRetryBringsItBack() async throws {
+        let suite = "SpoknDamage.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        #expect(speech.naturalVoice?.key == "F3")
+        // The engine finds a broken file and throws it away.
+        source.mute = "F3"; source.missing = ["F3"]; source.failsDownloads = true
+        speech.start()
+        await eventually { speech.playbackError != nil }
+        #expect(speech.state == .paused); #expect(speech.naturalVoice?.key != "F3", "Another voice is here")
+        source.mute = nil; source.failsDownloads = false
+        speech.retry()
+        #expect(speech.download?.voice.key == "F3")
+        await eventually { speech.naturalVoice?.key == "F3" }
+        #expect(speech.playbackError == nil)
+        speech.stop()
+    }
     @Test func aVoiceThatArrivesNeverBreaksASystemPause() async throws {
         try await withDownload { speech, source, output in
             speech.previewVoice("pocket.en.alba")

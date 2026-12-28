@@ -6,7 +6,7 @@ import Foundation
 final class Synthesis {
     private static let hop = 184, taps = 127
     private let branches: [Inverse]
-    private let mixer: [Float], kernel: [Float]
+    private let mixer: [Float], resampler: Resampler
     /// The sums of overlapping frames, from the first sample that is not final yet.
     private var sums: [[Float]] = [[], []], weights: [[Float]] = [[], []], ready: [[Float]] = [[], []]
     private var frames = 0, finished = [0, 0], mixed = 0
@@ -15,7 +15,7 @@ final class Synthesis {
     init(windows: [[Float]], mixer: [Float], kernel: [Float]) {
         branches = windows.map { Inverse(window: $0) }
         self.mixer = mixer
-        self.kernel = kernel
+        resampler = Resampler(kernel, rows: 735)
         reset()
     }
 
@@ -99,13 +99,32 @@ final class Synthesis {
         for at in max(first, waveStart)..<min(last, known) { input[at - first] = wave[at - waveStart] }
         var out = [Float](repeating: 0, count: (end - blocks) * to)
         input.withUnsafeBufferPointer { input in out.withUnsafeMutableBufferPointer { out in
-            for block in 0..<(end - blocks) { vDSP_mmul(kernel, 1, input.baseAddress! + block * from, 1, out.baseAddress! + block * to, 1, vDSP_Length(to), 1, vDSP_Length(reach)) }
+            for block in 0..<(end - blocks) { resampler.apply(input.baseAddress! + block * from, out.baseAddress! + block * to) }
         } }
         if isLast { out.removeLast(max(0, end * to - total)) }
         blocks = end
         let keep = min(known, max(0, blocks * from - width))
         if keep > waveStart { wave.removeFirst(keep - waveStart); waveStart = keep }
         return out
+    }
+}
+
+/// A matrix that is zero except for a narrow band, which moves to the right from row to row.
+private struct Resampler {
+    private let starts: [Int], band: [Float], width: Int
+    init(_ matrix: [Float], rows: Int) {
+        let columns = matrix.count / rows
+        let ranges = (0..<rows).map { row in
+            let numbers = matrix[(row * columns)..<((row + 1) * columns)], first = numbers.firstIndex { $0 != 0 } ?? row * columns
+            return (first - row * columns)...((numbers.lastIndex { $0 != 0 } ?? first) - row * columns)
+        }
+        let width = ranges.map(\.count).max()!
+        starts = ranges.map { min($0.lowerBound, columns - width) }
+        band = starts.enumerated().flatMap { matrix[($0.offset * columns + $0.element)..<($0.offset * columns + $0.element + width)] }
+        self.width = width
+    }
+    func apply(_ input: UnsafePointer<Float>, _ out: UnsafeMutablePointer<Float>) {
+        band.withUnsafeBufferPointer { band in for (row, start) in starts.enumerated() { vDSP_dotpr(input + start, 1, band.baseAddress! + row * width, 1, out + row, vDSP_Length(width)) } }
     }
 }
 

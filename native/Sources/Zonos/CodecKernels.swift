@@ -7,12 +7,6 @@ using namespace metal;
 constant int LANES = 32;
 constant float LOW = -1e9f;
 
-static inline simdgroup_float8x8 widened(thread simdgroup_half8x8& m) {
-    simdgroup_float8x8 result;
-    // Every thread of the simdgroup holds two of the 64 numbers.
-    reinterpret_cast<thread float2&>(result.thread_elements()) = float2(reinterpret_cast<thread half2&>(m.thread_elements()));
-    return result;
-}
 static inline float4 gelu(float4 x) {
     // The error function, by Abramowitz and Stegun 7.1.26. Its error is below 2e-7.
     float4 z = abs(x) * 0.7071067811865476f, t = 1.0f / (1.0f + 0.3275911f * z);
@@ -37,13 +31,14 @@ kernel void details(device const uchar* file [[buffer(0)]], constant DetailParam
 }
 
 struct ProductParams { ulong weight, bias, scale; uint rows, width, n, stride, outStride, hasBias, gelu, adds; };
-/// Writes a tile of 16 moments by 16 results, with whatever follows the product.
+/// Writes a tile of 16 moments by 16 results, with whatever follows the product. The last tile may be cut off.
 static inline void write(thread simdgroup_float8x8* sums, bool both, threadgroup float* tile, device const uchar* file, constant ProductParams& p, device float* y, uint t, uint r, uint lane) {
     simdgroup_store(sums[0], tile, 16); simdgroup_store(sums[1], tile + 8, 16);
     if (both) { simdgroup_store(sums[2], tile + 128, 16); simdgroup_store(sums[3], tile + 136, 16); }
     simdgroup_barrier(mem_flags::mem_threadgroup);
     for (uint i = lane; i < (both ? 64 : 32); i += LANES) {
         uint row = i / 4, column = i % 4;
+        if (t + row >= p.n || r + column * 4 >= p.rows) continue;
         float4 v = ((threadgroup float4*)tile)[i];
         if (p.hasBias) v += ((device const float4*)(file + p.bias))[r / 4 + column];
         if (p.gelu) v = gelu(v);
@@ -61,10 +56,10 @@ kernel void product(device const uchar* file [[buffer(0)]], constant ProductPara
     bool both = p.n > 8;
     simdgroup_float8x8 sums[4] = { simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0) };
     for (uint k = 0; k < p.width; k += 8) {
-        simdgroup_half8x8 m0, m1;
-        simdgroup_load(m0, w + k, p.width, ulong2(0), true);
-        simdgroup_load(m1, w + 8 * p.width + k, p.width, ulong2(0), true);
-        simdgroup_float8x8 w0 = widened(m0), w1 = widened(m1), v;
+        simdgroup_half8x8 w0, w1;
+        simdgroup_float8x8 v;
+        simdgroup_load(w0, w + k, p.width, ulong2(0), true);
+        simdgroup_load(w1, w + 8 * p.width + k, p.width, ulong2(0), true);
         simdgroup_load(v, x + k, p.stride);
         simdgroup_multiply_accumulate(sums[0], v, w0, sums[0]);
         simdgroup_multiply_accumulate(sums[1], v, w1, sums[1]);
@@ -81,8 +76,9 @@ kernel void products(device const uchar* file [[buffer(0)]], constant ProductPar
                      threadgroup float* tiles [[threadgroup(0)]], threadgroup float4* inputs [[threadgroup(1)]], threadgroup float4* weights [[threadgroup(2)]],
                      uint group [[threadgroup_position_in_grid]], uint i [[thread_index_in_threadgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
     uint across = (p.n + 31) / 32, r = group / across * 32, t = group % across * 32, down = simd / 2 * 16, right = simd % 2 * 16;
-    device const half4* w = (device const half4*)(file + p.weight) + (r + i / 4) * p.width / 4 + i % 4;
-    device const float4* input = (device const float4*)x + (t + i / 4) * p.stride / 4 + i % 4;
+    // The last tile reads the last row again where there is no other.
+    device const half4* w = (device const half4*)(file + p.weight) + min(r + i / 4, p.rows - 1) * p.width / 4 + i % 4;
+    device const float4* input = (device const float4*)x + min(t + i / 4, p.n - 1) * p.stride / 4 + i % 4;
     threadgroup const float* a = (threadgroup const float*)inputs + down * 16;
     threadgroup const float* b = (threadgroup const float*)weights + right * 16;
     simdgroup_float8x8 sums[4] = { simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0), simdgroup_float8x8(0) };
@@ -174,7 +170,7 @@ kernel void look(constant LookParams& p [[buffer(1)]], device const float* x [[b
     for (uint b = simd; b < count; b += simds) {
         device const half* k = keys + (head * p.size + (low + b * 8) % p.size) * 64;
         simdgroup_float8x8 s(0);
-        for (int c = 0; c < 8; c++) { simdgroup_half8x8 m; simdgroup_load(m, k + c * 8, 64, ulong2(0), true); simdgroup_multiply_accumulate(s, q[c], widened(m), s); }
+        for (int c = 0; c < 8; c++) { simdgroup_half8x8 m; simdgroup_load(m, k + c * 8, 64, ulong2(0), true); simdgroup_multiply_accumulate(s, q[c], m, s); }
         simdgroup_store(s, scores + b * 8, SPAN);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -193,7 +189,7 @@ kernel void look(constant LookParams& p [[buffer(1)]], device const float* x [[b
         device const half* v = values + (head * p.size + (low + b * 8) % p.size) * 64;
         simdgroup_float8x8 s;
         simdgroup_load(s, scores + b * 8, SPAN);
-        for (int c = 0; c < 8; c++) { simdgroup_half8x8 m; simdgroup_load(m, v + c * 8, 64); simdgroup_multiply_accumulate(out[c], s, widened(m), out[c]); }
+        for (int c = 0; c < 8; c++) { simdgroup_half8x8 m; simdgroup_load(m, v + c * 8, 64); simdgroup_multiply_accumulate(out[c], s, m, out[c]); }
     }
     for (int c = 0; c < 8; c++) simdgroup_store(out[c], sums + simd * 512 + c * 8, 64);
     threadgroup_barrier(mem_flags::mem_threadgroup);

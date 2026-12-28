@@ -30,8 +30,8 @@ kernel void quantized8(device const uchar* file [[buffer(0)]], constant MatrixPa
     while (r >= p.segments[s].rows) { r -= p.segments[s].rows; s++; }
     constant Segment& m = p.segments[s];
     device const uchar4* w = (device const uchar4*)(file + m.weight) + r * m.groups * 8;
-    device const float* scales = (device const float*)(file + m.scales) + r * m.groups;
-    device const float* biases = (device const float*)(file + m.biases) + r * m.groups;
+    device const half* scales = (device const half*)(file + m.scales) + r * m.groups;
+    device const half* biases = (device const half*)(file + m.biases) + r * m.groups;
     device const float4* input = (device const float4*)(x + t * p.stride);
     float sum = 0;
     for (uint g = lane; g < m.groups; g += LANES) {
@@ -59,8 +59,8 @@ kernel void quantized8s(device const uchar* file [[buffer(0)]], constant MatrixP
     constant Segment& m = p.segments[s];
     uint row = min(r + i / 4, m.rows - 1);
     device const uchar4* w = (device const uchar4*)(file + m.weight) + row * m.groups * 8 + i % 4;
-    device const float* scales = (device const float*)(file + m.scales) + row * m.groups;
-    device const float* biases = (device const float*)(file + m.biases) + row * m.groups;
+    device const half* scales = (device const half*)(file + m.scales) + row * m.groups;
+    device const half* biases = (device const half*)(file + m.biases) + row * m.groups;
     device const float4* input = (device const float4*)x + (t + i / 4) * p.stride / 4 + i % 4;
     threadgroup const float* a = (threadgroup const float*)inputs + down * 16;
     threadgroup const float* b = (threadgroup const float*)weights + right * 16;
@@ -125,17 +125,9 @@ kernel void embed(device const uchar* file [[buffer(0)]], constant EmbedParams& 
     ((device float4*)bank)[t * (D / 4) + i] = x * rsqrt(square / D + p.eps);
 }
 
-/// Brings the 192 numbers of a voice to the width of the model.
-kernel void speaker(device const uchar* file [[buffer(0)]], constant ulong& weight [[buffer(1)]], device const float* x [[buffer(2)]], device float* y [[buffer(3)]], uint r [[thread_position_in_grid]]) {
-    device const half* w = (device const half*)(file + weight) + r * 192;
-    float sum = 0;
-    for (int i = 0; i < 192; i++) sum += float(w[i]) * x[i];
-    y[r] = sum;
-}
-
 // MARK: Attention residuals
 
-struct MixParams { ulong queries, norm, router; uint sources, query, n, capacity; float eps; uint hasRouter; };
+struct MixParams { ulong queries, norm, router; uint sources, query, n; float eps; uint hasRouter; };
 /// Every sublayer reads a weighted mixture of all outputs so far. Then the input is normalized for it.
 kernel void mixture(device const uchar* file [[buffer(0)]], constant MixParams& p [[buffer(1)]],
                     device const float* bank [[buffer(2)]], device float* y [[buffer(3)]], device float* routed [[buffer(4)]],
@@ -144,14 +136,13 @@ kernel void mixture(device const uchar* file [[buffer(0)]], constant MixParams& 
                     uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]]) {
     device const float4* sources = (device const float4*)bank + t * (D / 4) + i;
     float4 query = ((device const float4*)(file + p.queries))[p.query * (D / 4) + i];
-    uint step = p.capacity * (D / 4);
+    uint step = p.n * (D / 4);
     float4 x;
     if (p.sources == 1) x = sources[0];
     else {
-        float4 values[23];
         for (uint s = 0; s < p.sources; s++) {
-            values[s] = sources[s * step];
-            shared[s * 8 + simd] = simd_sum(float2(dot(values[s], query), dot(values[s], values[s])));
+            float4 v = sources[s * step];
+            shared[s * 8 + simd] = simd_sum(float2(dot(v, query), dot(v, v)));
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         if (i < p.sources) {
@@ -163,7 +154,7 @@ kernel void mixture(device const uchar* file [[buffer(0)]], constant MixParams& 
         float best = LOW, total = 0;
         for (uint s = 0; s < p.sources; s++) best = max(best, scores[s]);
         x = 0;
-        for (uint s = 0; s < p.sources; s++) { float w = exp(scores[s] - best); total += w; x += w * values[s]; }
+        for (uint s = 0; s < p.sources; s++) { float w = exp(scores[s] - best); total += w; x += w * sources[s * step]; }
         x /= total;
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
@@ -391,8 +382,8 @@ kernel void widen(device const uchar* file [[buffer(0)]], constant ExpertParams&
     float total = dot(x[0] + x[1] + x[2] + x[3], float4(1));
     split(x); split(x + 2);
     device const uint2* w = (device const uint2*)(file + m[0]) + first * 16 + g * 2 + part;
-    device const float* scales = (device const float*)(file + m[1]) + first * 8 + g;
-    device const float* biases = (device const float*)(file + m[2]) + first * 8 + g;
+    device const half* scales = (device const half*)(file + m[1]) + first * 8 + g;
+    device const half* biases = (device const half*)(file + m[2]) + first * 8 + g;
     for (uint k = 0; k < 8; k++) {
         uint2 bits = w[k * 16];
         float sum = scales[k * 8] * (nibbles(bits.x, x) + nibbles(bits.y, x + 2)) + biases[k * 8] * total;
@@ -403,11 +394,11 @@ kernel void widen(device const uchar* file [[buffer(0)]], constant ExpertParams&
 kernel void narrow(device const uchar* file [[buffer(0)]], constant ExpertParams& p [[buffer(1)]], device const float* routed [[buffer(2)]], device const float* wide [[buffer(3)]], device float* y [[buffer(4)]],
                    uint group [[threadgroup_position_in_grid]], uint simd [[simdgroup_index_in_threadgroup]],
                    uint simds [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    uint index = (group * simds + simd) * 4;
+    uint index = (group * simds + simd) * 2;
     if (index >= 256 * p.n) return;
     uint t = index / 256, r = index % 256;
     Choice c = choose(routed + t * 320, (device const float*)(file + p.bias), lane);
-    float4 sums = 0;
+    float2 sums = 0;
     for (uint k = lane; k < 96; k += LANES) {
         uint slot = k / 48, g = k % 48, first = c.expert[slot] * 256 + r;
         device const float4* input = (device const float4*)(wide + (t * 2 + slot) * 1536) + g * 8;
@@ -415,15 +406,15 @@ kernel void narrow(device const uchar* file [[buffer(0)]], constant ExpertParams
         for (int i = 0; i < 8; i++) { x[i] = input[i]; all += x[i]; }
         float total = dot(all, float4(1));
         for (int i = 0; i < 8; i += 2) split(x + i);
-        for (uint row = 0; row < 4; row++) {
+        for (uint row = 0; row < 2; row++) {
             uint4 w = ((device const uint4*)(file + p.out[0]))[(first + row) * 48 + g];
             float v = nibbles(w.x, x) + nibbles(w.y, x + 2) + nibbles(w.z, x + 4) + nibbles(w.w, x + 6);
             uint at = (first + row) * 48 + g;
-            sums[row] += c.weight[slot] * (((device const float*)(file + p.out[1]))[at] * v + ((device const float*)(file + p.out[2]))[at] * total);
+            sums[row] += c.weight[slot] * (((device const half*)(file + p.out[1]))[at] * v + ((device const half*)(file + p.out[2]))[at] * total);
         }
     }
     sums = simd_sum(sums);
-    if (lane == 0) *(device float4*)(y + index) = sums;
+    if (lane == 0) *(device float2*)(y + index) = sums;
 }
 
 // MARK: Sampling

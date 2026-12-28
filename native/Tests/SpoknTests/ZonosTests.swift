@@ -148,7 +148,7 @@ import Testing
         #expect((0..<40).allSatisfy { Float((packed.start + half.offset).assumingMemoryBound(to: Float16.self)[$0]) == table[$0] })
         let scales = try #require(packed.tensors["matrices.m.scales"]), biases = try #require(packed.tensors["matrices.m.biases"])
         for i in 0..<128 {
-            let value = Float((packed.start + bytes.offset).assumingMemoryBound(to: UInt8.self)[i]) * (packed.start + scales.offset).assumingMemoryBound(to: Float.self)[i / 32] + (packed.start + biases.offset).assumingMemoryBound(to: Float.self)[i / 32]
+            let value = Float((packed.start + bytes.offset).assumingMemoryBound(to: UInt8.self)[i]) * Float((packed.start + scales.offset).assumingMemoryBound(to: Float16.self)[i / 32]) + Float((packed.start + biases.offset).assumingMemoryBound(to: Float16.self)[i / 32])
             #expect(abs(value - Float(matrix[i])) < 0.009)
         }
     }
@@ -158,9 +158,26 @@ import Testing
         for bytes in [Data(), Data(repeating: 0xFF, count: 400), Data([9, 0, 0, 0, 0, 0, 0, 0]) + Data("{\"a\":1}  ".utf8)] {
             let file = folder.appendingPathComponent("broken")
             try bytes.write(to: file)
-            #expect(throws: (any Error).self) { try RawWeights(file) }
+            #expect(throws: ZonosFiles.Damage.self) { try RawWeights(file) }
+        }
+        // Sizes that overflow, a negative one, and a range that ends before it starts.
+        for (shape, range) in [([Int.max, 4], [0, 16]), ([-2, -2], [0, 16]), ([4], [16, -5])] {
+            let header = try JSONSerialization.data(withJSONObject: ["a": ["dtype": "F32", "shape": shape, "data_offsets": range]]), file = folder.appendingPathComponent("broken")
+            try (withUnsafeBytes(of: UInt64(header.count)) { Data($0) } + header + Data(count: 16)).write(to: file)
+            let damage = try #require(throws: ZonosFiles.Damage.self) { try RawWeights(file) }
+            damage.discard()
+            #expect(!FileManager.default.fileExists(atPath: file.path))
         }
         #expect(!ZonosFiles.areInstalled(in: folder))
+    }
+    @Test func theDiskOnlyNeedsRoomForWhatIsMissing() {
+        let model = ZonosFiles.sources[1], codec = ZonosFiles.sources[2], reserve = 200_000_000
+        #expect(ZonosFiles.space(for: [model], loaded: { _ in 0 }) == model.size + model.packed + reserve)
+        // Somebody quit while the finished download was being packed.
+        #expect(ZonosFiles.space(for: [model], loaded: { _ in model.size }) == model.packed + reserve)
+        // The first download is gone before the second one starts.
+        #expect(ZonosFiles.space(for: [model, codec], loaded: { _ in 0 }) == model.size + model.packed + reserve)
+        #expect(ZonosFiles.space(for: [model, codec], loaded: { $0.target == model.target ? model.size : 0 }) == model.packed + reserve)
     }
     @Test func tokensFollowTheRulesOfTheFile() throws {
         let folder = try folder()
@@ -179,6 +196,12 @@ import Testing
         #expect(tokens.prefix(2).map(\.id) == [257, 258])
         #expect(tokens.first?.range == 0..<3 && tokens.last?.range.upperBound == "the the ä1234".utf8.count)
         #expect(zip(tokens, tokens.dropFirst()).allSatisfy { $0.range.upperBound == $1.range.lowerBound })
+        // A number outside of the table would send the GPU to foreign memory.
+        for number in [8192, -1] {
+            let broken = ["model": ["vocab": Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0 == 258 ? number : $0) }), "merges": [["t", "h"], ["th", "e"], [space, "the"]]]]
+            try JSONSerialization.data(withJSONObject: broken).write(to: file)
+            #expect(throws: ZonosFiles.Damage.self) { try TextTokens(file) }
+        }
     }
     @Test func theKernelsCompile() throws {
         guard let device = MTLCreateSystemDefaultDevice(), ZonosModel.isSupported(by: device) else { return }

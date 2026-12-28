@@ -196,8 +196,9 @@ actor SupertonicEngine {
 
 /// Zyphra's ZONOS3-Mini on the GPU. It streams, and it knows itself when it says each word.
 actor ZonosEngine {
-    private var model: ZonosModel?
-    private var release: Task<Void, Never>?
+    private var model: ZonosModel?, kernels: ZonosModel.Kernels?
+    private var release: Task<Void, Never>?, uses = 0
+    private var pressure: (any DispatchSourceMemoryPressure)?
     /// The model waits for the GPU while it speaks, so it gets a thread of its own.
     private nonisolated let queue = DispatchSerialQueue(label: "de.niklas-heer.spokn.zonos", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -206,7 +207,7 @@ actor ZonosEngine {
     nonisolated static let isSupported = device.map(ZonosModel.isSupported) ?? false
     nonisolated private static var folder: URL { SpeechEngines.directory.appendingPathComponent("zonos3-mini") }
     nonisolated static var isInstalled: Bool { ZonosFiles.areInstalled(in: folder) }
-    /// The weights take 1.2 GB of memory while they are in use, and loading them again takes a tenth of a second.
+    /// The weights take 1.1 GB of memory while they are in use, and loading them again takes a tenth of a second.
     private static let patience: Duration = .seconds(600)
 
     func prepare(_ voice: NaturalVoice, reporter: PreparationReporter) async throws {
@@ -217,18 +218,32 @@ actor ZonosEngine {
         if model == nil { reporter.report(.loading); _ = try load() }
     }
     private func load() throws -> ZonosModel {
+        uses += 1
         release?.cancel()
-        release = Task { [weak self] in
+        release = Task { [weak self, uses] in
             try? await Task.sleep(for: Self.patience)
-            if !Task.isCancelled { await self?.forget() }
+            if !Task.isCancelled { await self?.forget(unlessUsedAfter: uses) }
         }
         if let model { return model }
         guard let device = Self.device, Self.isInstalled else { throw NotLoaded() }
-        let next = try ZonosModel(folder: Self.folder, device: device)
-        model = next
-        return next
+        let kernels = try kernels ?? ZonosModel.Kernels(device: device)
+        self.kernels = kernels
+        do {
+            let next = try ZonosModel(folder: Self.folder, kernels: kernels)
+            model = next
+            if pressure == nil { watchMemory() }
+            return next
+        } catch let damage as ZonosFiles.Damage { damage.discard(); throw damage }
     }
-    private func forget() { model = nil }
+    /// A timer that has just ended must not take away the model from somebody who came at the same moment.
+    private func forget(unlessUsedAfter use: Int) { if use == uses { model = nil } }
+    /// On a small Mac others may need the memory sooner.
+    private func watchMemory() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+        source.setEventHandler { [weak self] in self?.assumeIsolated { $0.model = nil } }
+        source.activate()
+        pressure = source
+    }
 
     nonisolated func speak(_ text: SpokenText, voice: NaturalVoice) -> AsyncThrowingStream<SpeechPiece, Error> {
         AsyncThrowingStream { continuation in
@@ -243,10 +258,9 @@ actor ZonosEngine {
         try Task.checkCancellation()
         guard let sound = ZonosVoice.named(voice.key) else { throw NotLoaded() }
         let marks = ZonosText.marks(of: spoken)
-        try load().speak(spoken.text, words: marks.map(\.start), voice: sound, pace: ZonosText.pace(for: voice.language), pause: ZonosText.pause(after: spoken.text)) { piece in
+        try load().speak(spoken.text, words: marks.map(\.start), voice: sound, pace: ZonosText.pace(for: voice.language), pause: ZonosText.pause(after: spoken.text), goesOn: { !Task.isCancelled }) { piece in
             let words = zip(marks, piece.words).map { AudioWord(range: $0.source, start: $1.lowerBound, end: $1.upperBound) }
             continuation.yield(SpeechPiece(samples: piece.samples, words: words))
-            return !Task.isCancelled
         }
     }
 }

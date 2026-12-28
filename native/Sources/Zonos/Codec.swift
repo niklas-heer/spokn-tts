@@ -15,19 +15,17 @@ final class Codec {
     private struct Layer { var norm: Norm, inputs: Product, look: Look, output: Product, secondNorm: Norm, up: Product, down: Product, keys: MTLBuffer, values: MTLBuffer }
     private struct Stage { var enter: Product, layers: [Layer], leave: Product?, width: Int }
 
-    private let device: MTLDevice, queue: MTLCommandQueue, file: WeightFile, pipelines: [String: MTLComputePipelineState]
+    private let queue: MTLCommandQueue, file: WeightFile, pipelines: [String: MTLComputePipelineState]
     private let sounds: Codes, details: Details, start: [Block], bridge: Product, stages: [Stage], finish: [Block], lastNorm: Norm, spectra: [Product]
     private let codes, x, y, wide: MTLBuffer, results: [MTLBuffer]
     private let synthesis: Synthesis
     private var frames = 0
 
-    init(weights url: URL, device: MTLDevice, queue: MTLCommandQueue) throws {
-        self.device = device
+    init(weights url: URL, pipelines: [String: MTLComputePipelineState], device: MTLDevice, queue: MTLCommandQueue) throws {
         self.queue = queue
-        pipelines = try Pipelines.make(CodecKernels.source, device: device)
+        self.pipelines = pipelines
         let file = try WeightFile(url, device: device)
         self.file = file
-        func buffer(_ floats: Int, _ options: MTLResourceOptions = .storageModeShared) -> MTLBuffer { device.makeBuffer(length: floats * 4, options: options)! }
         func product(_ name: String, _ rows: Int, _ width: Int, bias: String? = nil, scale: String? = nil, gelu: Bool = false, adds: Bool = false) throws -> Product {
             Product(weight: try file.matrix(name, [rows, width]), bias: try bias.map { try file.table($0, [rows]) } ?? 0, scale: try scale.map { try file.table($0, [rows]) } ?? 0,
                     rows: UInt32(rows), width: UInt32(width), stride: UInt32(width), outStride: UInt32((rows + 15) / 16 * 16), hasBias: bias == nil ? 0 : 1, gelu: gelu ? 1 : 0, adds: adds ? 1 : 0)
@@ -38,7 +36,7 @@ final class Codec {
         func block(_ p: String) throws -> Block {
             var glance = try norm(p + ".norm", 768, 1e-6)
             glance.taps = try file.table(p + ".dw.weight", [768, 7]); glance.shift = try file.table(p + ".dw.bias", [768])
-            return Block(glance: glance, up: try product(p + ".pw1.weight", 2048, 768, bias: p + ".pw1.bias", gelu: true), down: try product(p + ".pw2.weight", 768, 2048, bias: p + ".pw2.bias", adds: true), past: buffer(6 * 768))
+            return Block(glance: glance, up: try product(p + ".pw1.weight", 2048, 768, bias: p + ".pw1.bias", gelu: true), down: try product(p + ".pw2.weight", 768, 2048, bias: p + ".pw2.bias", adds: true), past: try device.buffer(6 * 768))
         }
         sounds = Codes(table: try file.table("sem.table", [4096, 768], half: true), bias: try file.table("sem.bias", [768]))
         let t = try (0..<9).map { try file.table("res.\($0).table", [4096, 1024], half: true) }
@@ -52,16 +50,16 @@ final class Codec {
                 return Layer(norm: try norm(p + "norm1", width, 1e-5), inputs: try product(p + "qkv.weight", 3 * width, width), look: Look(heads: UInt32(heads), context: UInt32(context), size: UInt32(size)),
                              output: try product(p + "wo.weight", width, width, scale: p + "attn_scale", adds: true), secondNorm: try norm(p + "norm2", width, 1e-5),
                              up: try product(p + "ffn1.weight", 4 * width, width, gelu: true), down: try product(p + "ffn2.weight", width, 4 * width, scale: p + "ffn_scale", adds: true),
-                             keys: buffer(size * width / 2, .storageModePrivate), values: buffer(size * width / 2, .storageModePrivate))
+                             keys: try device.buffer(size * width / 2, .storageModePrivate), values: try device.buffer(size * width / 2, .storageModePrivate))
             }, leave: to == 0 ? nil : try product("stage.\(s).out.weight", to, width), width: width)
         }
         finish = try (0..<8).map { try block("head.\($0)") }
         lastNorm = try norm("head.norm", 768, 1e-6)
         spectra = [try product("head.out.0.weight", 738, 768, bias: "head.out.0.bias"), try product("head.out.1.weight", 2210, 768, bias: "head.out.1.bias")]
         let rows = Self.most * 16
-        codes = buffer(Self.most * 10)
-        x = buffer(rows * 768); y = buffer(rows * 768); wide = buffer(rows * 3072)
-        results = [buffer(rows * 752), buffer(rows * 2224)]
+        codes = try device.buffer(Self.most * 10)
+        x = try device.buffer(rows * 768); y = try device.buffer(rows * 768); wide = try device.buffer(rows * 3072)
+        results = [try device.buffer(rows * 752), try device.buffer(rows * 2224)]
         synthesis = Synthesis(windows: [file.floats(at: try file.table("head.window.0", [736]), 736), file.floats(at: try file.table("head.window.1", [2208]), 2208)],
                               mixer: file.floats(at: try file.table("head.mixer.weight", [2, 127]), 254), kernel: file.floats(at: try file.table("resample.kernel", [735, 770]), 735 * 770))
     }
@@ -78,12 +76,12 @@ final class Codec {
         func wait() { commands?.waitUntilCompleted() }
     }
 
-    func begin(_ rows: [[Int32]], isLast: Bool) -> Piece { begin(rows[...], isLast: isLast) }
-    private func begin(_ rows: ArraySlice<[Int32]>, isLast: Bool) -> Piece {
+    func begin(_ rows: [[Int32]], isLast: Bool) throws -> Piece { try begin(rows[...], isLast: isLast) }
+    private func begin(_ rows: ArraySlice<[Int32]>, isLast: Bool) throws -> Piece {
         let now = rows.prefix(Self.most)
         guard !now.isEmpty else { return Piece(commands: nil, count: 0, rest: [], isLast: isLast) }
         for (i, row) in now.enumerated() { for (c, code) in row.enumerated() { codes.contents().assumingMemoryBound(to: Int32.self)[i * 10 + c] = min(max(code, 0), 4095) } }
-        let commands = encode(now.count)
+        let commands = try encode(now.count)
         commands.commit()
         return Piece(commands: commands, count: now.count, rest: rows.dropFirst(now.count), isLast: isLast)
     }
@@ -93,16 +91,15 @@ final class Codec {
         var output: [Float] = []
         if let commands = piece.commands {
             commands.waitUntilCompleted()
-            guard commands.status == .completed else { throw ZonosModel.Failure() }
+            guard commands.status == .completed else { throw ZonosModel.Failure.stopped }
             output = synthesis.push(results.map { UnsafePointer($0.contents().assumingMemoryBound(to: Float.self)) }, strides: [752, 2224], count: piece.count * 16)
         }
         if !piece.rest.isEmpty { return try output + finish(begin(piece.rest, isLast: piece.isLast)) }
         return piece.isLast ? output + synthesis.end() : output
     }
 
-
-    private func encode(_ frames: Int) -> MTLCommandBuffer {
-        let commands = queue.makeCommandBuffer()!, encoder = commands.makeComputeCommandEncoder()!
+    private func encode(_ frames: Int) throws -> MTLCommandBuffer {
+        let (commands, encoder) = try queue.begin()
         func set<T>(_ name: String, _ parameters: T, _ buffers: [MTLBuffer]) {
             encoder.setComputePipelineState(pipelines[name]!)
             encoder.setBuffer(file.buffer, offset: 0, index: 0)

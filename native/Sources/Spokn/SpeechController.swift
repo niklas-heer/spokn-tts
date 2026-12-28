@@ -234,7 +234,10 @@ import AppKit
         neural.onDeviceLost = { [weak self] in self?.pauseForSystem() }
         neural.onError = { [weak self] error in
             guard let self else { return }
+            let voice = self.naturalVoice
             self.failPlayback("\(self.activeVoiceName) stopped.", detail: error.localizedDescription)
+            // Its files were damaged and are gone. Retry shows the download, and Automatic has another voice until then.
+            if let voice, !self.neural.isInstalled(voice) { self.findVoices(); self.failedDownload = voice; self.onChange?() }
         }
     }
     func load(_ document: ReadingDocument, position: Int = 0) {
