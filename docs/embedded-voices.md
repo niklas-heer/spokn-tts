@@ -14,7 +14,7 @@ Spokn's natural voices run inside the app. ZONOS3-Mini runs on the GPU through S
 | Download | about 1.4 GB, once | about 210 MB for all languages | about 450 MB per language (French about 720 MB) |
 | Licence of the weights | Apache 2.0 | BigScience Open RAIL-M, with use restrictions (no impersonation or harassment, and published recordings must say that a machine speaks) | CC BY 4.0 |
 
-ZONOS3-Mini needs a Mac with Apple silicon. On others Spokn doesn't list it. The model speaks 43 languages; Spokn offers the two in which we compared it.
+Spokn itself needs a Mac with Apple silicon, and every one of them can run all three. ZONOS3-Mini speaks 43 languages; Spokn offers the two in which we compared it.
 
 Supertonic and Pocket share one [Parakeet v3](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) model that times the words, about 470 MB. Supertonic knows 31 languages. Spokn offers the 24 that Parakeet also understands, because a voice without word marks would break the promise of the panel.
 
@@ -75,13 +75,13 @@ Speech nobody can recognize is made again once, but only before it's played. If 
 
 The code is in `native/Sources/Zonos`. It has no dependencies: the GPU programs are Swift strings that macOS compiles when the voice loads, so building Spokn needs no Metal toolchain.
 
-- **`ZonosFiles`** downloads a fixed version of [the MLX conversion](https://huggingface.co/mlx-community/ZONOS3-Mini), checks its SHA-256 and packs it. The packed files are 1.15 GB. The GPU reads them where they lie, so loading takes about a tenth of a second and macOS can drop the pages when memory is short. A download that stops goes on where it was.
-- **`Backbone`** is the language model. It writes 15 rows of ten sound codes per second of speech, one row in about 1.6 ms. Zyphra's reference code on MLX needs 6.6 to 8.5 ms.
-- **`Codec`** and **`Synthesis`** turn the rows into sound while the next ones are being written. The first piece is small and the later ones grow.
+- **`ZonosFiles`** downloads a fixed version of [the MLX conversion](https://huggingface.co/mlx-community/ZONOS3-Mini), checks its SHA-256 and packs it. The packed files are 1.05 GB. The GPU reads them where they lie, so macOS can drop the pages when memory is short. A download that stops goes on where it was. A file that turns out to be damaged is removed, and Retry downloads it again.
+- **`Backbone`** is the language model. It writes 15 rows of ten sound codes per second of speech, one row in about 1.4 ms. Zyphra's reference code on MLX needs 6.6 to 8.5 ms.
+- **`Codec`** and **`Synthesis`** turn the rows into sound while the next ones are being written. The first piece is small and the later ones grow. Until the voice is heard, only one batch of rows waits for the GPU, because everything in that queue comes before the sound.
 - **`Polish`** removes the silence and the breath before the first word, evens out the pause at the end and rounds off peaks.
 - **`WordClock`** finds out when each word is said.
 
-We compared every layer with Zyphra's code. The scores differ by 0.02 to 0.05 %, because some tables have 16 bits instead of 32 and the biggest matrix has 8.
+We compared every layer with Zyphra's code. The scores differ by less than 0.1 %, because some tables have 16 bits instead of 32 and the biggest matrix has 8.
 
 ### Keeping it on the text
 
@@ -93,11 +93,11 @@ While the model speaks, some of its attention heads follow the text like a finge
 
 We checked it with a forced aligner (torchaudio's `MMS_FA`), a program that finds given words in a recording:
 
-| 972 words, voices and settings not used for tuning | |
+| 3,888 words, all eight voices | |
 | --- | --- |
 | Half of the words are closer than | 0.04 s |
-| Closer than 0.15 s | 96.6 % |
-| Closer than 0.3 s | 99.9 % |
+| Closer than 0.15 s | 95.7 % |
+| Closer than 0.3 s | 99.5 % |
 
 So these voices don't need the 470 MB recognizer, and the first word is marked as soon as it sounds.
 
@@ -130,24 +130,27 @@ Some words are still not right: "Jeep", "Häuschen", "Bug" and "Pager" stay as t
 
 ## Measured
 
-December 27, 2026, on an M2 Pro with macOS 27.2, optimized build, output muted. "Before" is Spokn 0.4.0 with FluidAudio 0.15.7 and Pocket voices.
+On an M2 Pro with macOS 27.2, optimized build, output muted. ZONOS3-Mini on December 28, 2026, the others the day before. "Spokn 0.4.0" used Pocket voices with FluidAudio 0.15.7.
 
 The first sound is the moment the first sample leaves Spokn's buffer. The audio device adds a few milliseconds, Bluetooth headphones more.
 
-| From the request to the first sound | Before | Now |
-| --- | --- | --- |
-| English, new text | 5.9 s | 0.05 s |
-| German, new text | 4.9 to 5.2 s | 0.07 s |
-| English, right after launching Spokn | 11.2 s | 1.1 s |
-| German, right after launching Spokn | 9.7 s | 0.3 s |
-| Jump to a word that isn't spoken yet | 4.1 to 4.6 s | 0.01 to 0.07 s |
-| Jump to a word that was spoken already | 4.1 to 4.6 s | 0.01 s |
+| From the request to the first sound | ZONOS3-Mini | Supertonic | Spokn 0.4.0 |
+| --- | --- | --- | --- |
+| English, new text | 0.07 s | 0.05 s | 5.9 s |
+| German, new text | 0.08 s | 0.07 s | 4.9 to 5.2 s |
+| English, right after launching Spokn | 0.2 s | 1.1 s | 11.2 s |
+| German, right after launching Spokn | 0.2 s | 0.3 s | 9.7 s |
+| Jump to a word that isn't spoken yet | 0.07 s | 0.01 to 0.07 s | 4.1 to 4.6 s |
+| Jump to a word that was spoken already | 0.01 to 0.02 s | 0.01 s | 4.1 to 4.6 s |
+| First word marked, English and German | with the sound | after 0.39 s and 0.15 s | |
 
-The first word was marked after 0.39 s in English and 0.15 s in German. A word can only be marked once the recognizer has heard it, so until then the panel outlines the word where reading starts.
+ZONOS3-Mini speaks 23 to 28 times faster than real time. With Supertonic and Pocket a word can only be marked once the recognizer has heard it, so until then the panel outlines the word where reading starts.
 
-At double speed from a standing start neither language ran out of audio. The very first use of a voice takes longer, because macOS compiles the models for the Mac. Spokn does that at the end of the download. After an update of macOS it can happen once more; the voice speaks at once and the word marks follow some seconds later. At launch Spokn loads the last voice in the background.
+At double speed from a standing start neither language ran out of audio, and ZONOS3-Mini marked every word.
 
-`mise run test-voices` repeats these measurements. They are single runs on one Mac, not a guarantee.
+The first use of Supertonic or Pocket takes longer, because macOS compiles their models for the Mac. Spokn does that at the end of the download. After an update of macOS it can happen once more; the voice speaks at once and the word marks follow some seconds later. At launch Spokn loads the last voice in the background.
+
+`mise run test-voices` repeats these measurements with the first voice of each language; `SPOKN_VERIFY_ENGINE=supertonic` picks another engine. Nothing else should use the GPU meanwhile. They are single runs on one Mac, not a guarantee.
 
 ## Attribution
 
