@@ -70,10 +70,14 @@ import FluidAudio
             Example(category: "long-sentence", raw: "Wenn du einen längeren Abschnitt mit mehreren zusammenhängenden Gedanken auswählst, sollte die Stimme den Zusammenhang des Satzes bewahren und gleichzeitig genügend Audio vorbereiten, damit die Wiedergabe auch bei höherer Geschwindigkeit gleichmäßig weiterläuft, obwohl ein eingeschobener Nebensatz über die Grenze des ersten erzeugten Abschnitts hinausreicht und erst später zum eigentlichen Gedanken zurückführt.")
         ]
         let resources = SpeechEngines()
+        // Some voices don't need the recognizer, but this review does.
+        let judge = WordTimer()
+        try await judge.prepare(reporter: PreparationReporter { print($0) })
         var clips: [Clip] = []
         for (language, examples) in [("en", english), ("de", german)] {
             let voice = try #require(NaturalVoice.voices(for: language).first)
             try await resources.prepare(voice, timing: true) { print($0) }
+            let rate = resources.sampleRate(of: voice)
             for example in examples {
                 var variants = [("raw", example.raw)]
                 // What the app really sends to the voice, wherever it differs from the screen.
@@ -88,17 +92,17 @@ import FluidAudio
                             let started = Date()
                             do {
                                 let samples = try await Self.speak(text, voice: voice, with: resources)
-                                let heard = try await resources.words(in: samples, sampleRate: 24_000)
+                                let heard = try await judge.words(in: samples, sampleRate: rate)
                                 let elapsed = Date().timeIntervalSince(started)
                                 let url = output.appendingPathComponent(file)
-                                try AudioWAV.data(from: samples, sampleRate: 24_000, normalize: false).write(to: url)
+                                try AudioWAV.data(from: samples, sampleRate: rate, normalize: false).write(to: url)
                                 let peak = samples.map { abs($0) }.max() ?? 0
                                 let rms = sqrt(samples.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(1, samples.count)))
                                 let clipped = Double(samples.filter { abs($0) >= 0.999 }.count) / Double(max(1, samples.count))
                                 let said = SpokenText(text, language: language)
                                 let matched = WordAlignment.match(said, heard: heard)
                                 let transcript = heard.map { $0.word }.joined(separator: " ")
-                                clips.append(Clip(language: language, voice: voice.name, category: example.category, variant: variant, trial: trial, chunk: chunk + 1, text: text, detectedLanguage: document.language, transcript: transcript, duration: Double(samples.count) / 24_000, generationSeconds: elapsed, peak: peak, rms: rms, clippedFraction: clipped, matchedWords: matched.count, sourceWords: said.words.count, file: file, error: nil))
+                                clips.append(Clip(language: language, voice: voice.name, category: example.category, variant: variant, trial: trial, chunk: chunk + 1, text: text, detectedLanguage: document.language, transcript: transcript, duration: Double(samples.count) / rate, generationSeconds: elapsed, peak: peak, rms: rms, clippedFraction: clipped, matchedWords: matched.count, sourceWords: said.words.count, file: file, error: nil))
                                 #expect(samples.allSatisfy { $0.isFinite })
                                 #expect(rms > 0.00001)
                                 print("REVIEW \(file): \(transcript)")
@@ -114,6 +118,7 @@ import FluidAudio
             }
         }
         #expect(!clips.isEmpty)
+        #expect(clips.contains { !$0.transcript.isEmpty })
         print("REVIEW COMPLETE: \(clips.count) clips, \(clips.filter { $0.error != nil }.count) failures")
     }
 }
