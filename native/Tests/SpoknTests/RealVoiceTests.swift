@@ -42,6 +42,8 @@ import AppKit
             print("REAL \(Self.language) \(label): sound \(Int(sound * 1000)) ms, first word marked \(Int(mark * 1000)) ms")
             #expect(sound < limit, "\(label)")
         }
+        // Playing never downloads anything.
+        if !reader.isInstalled(voice) { try await reader.fetch(voice) { _ in } }
         // As at launch: the voice warms up, then somebody presses the shortcut.
         let launch = Date()
         reader.warm(voice)
