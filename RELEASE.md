@@ -11,7 +11,7 @@ Releases are prepared on a Mac with the Developer ID certificate and uploaded to
 
 ## Steps
 
-1. Start from a clean checkout. Set the version and a build number higher than the last release, then verify:
+1. Start from a clean checkout. Add the version to the [changelog](website/public/changelog/index.html). The website build stops if it is missing. Set the version and a build number higher than the last release, then verify:
 
    ```sh
    scripts/bump-version.sh 0.4.0 9
@@ -48,7 +48,9 @@ Releases are prepared on a Mac with the Developer ID certificate and uploaded to
      --title "Spokn 0.4.0" --notes "…"
    ```
 
-4. Verify: download the ZIP, unzip it, and run `spctl --assess --type execute Spokn.app`. From an installed older build, choose **Check for Updates…** in the menu bar.
+4. Update the website with `mise run deploy-site` (see [website/README.md](website/README.md)). The [Homebrew tap](https://github.com/niklas-heer/homebrew-tap) finds the release within an hour, tests it and opens a pull request. Merge it.
+
+5. Verify: download the ZIP, unzip it, and run `spctl --assess --type execute Spokn.app`. From an installed older build, choose **Check for Updates…** in the menu bar.
 
 ## Local builds
 
