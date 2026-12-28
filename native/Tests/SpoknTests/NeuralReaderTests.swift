@@ -28,7 +28,11 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     /// The recognizer is still loading.
     var holdsTiming = false
     var holdsDownloads = false, failsDownloads = false
+    /// Like a voice with a thread of its own: it answers nobody while it speaks.
+    var isSingleMinded = false
+    private var speaking = 0
     func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
+        while isSingleMinded, lock.withLock({ speaking > 0 }) { try await Task.sleep(for: .milliseconds(2)) }
         while timing, holdsTiming { try await Task.sleep(for: .milliseconds(2)) }
         guard missing.contains(voice.key) else { return }
         progress(SpeechPreparation(stage: .voice, fraction: 0.5))
@@ -48,6 +52,8 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
         let delay = delay
         return AsyncThrowingStream { continuation in
             let task = Task { [weak self] in
+                self?.lock.withLock { self?.speaking += 1 }
+                defer { self?.lock.withLock { self?.speaking -= 1 } }
                 for index in names.indices {
                     if delay != .zero { try? await Task.sleep(for: delay) }
                     while let self, self.allowed <= index, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
@@ -149,6 +155,43 @@ final class FakeOutput: SpeechOutput {
         let reader = NeuralReader(source: source, output: output)
         reader.start(document: document(), offset: 0, voice: voice)
         await eventually("The first pieces play while the rest is still being made") { output.appended == 300 }
+        reader.stop()
+    }
+    @Test func aJumpDoesNotWaitForTheOldSentence() async {
+        let source = FakeSource(), output = FakeOutput(); source.isSingleMinded = true; source.allowed = 3
+        let reader = NeuralReader(source: source, output: output), document = document()
+        reader.start(document: document, offset: 0, voice: voice)
+        await eventually { output.appended == 300 }
+        reader.start(document: document, offset: document.words[40].location, voice: voice)
+        await eventually("The old sentence never ends by itself") { source.texts.count == 2 && output.appended == 300 }
+        reader.stop()
+    }
+    @Test func finishedSpeechIsMarkedWhileTheVoiceIsBusy() async {
+        let source = FakeSource(), output = FakeOutput(); source.isSingleMinded = true; source.hasZonos = true; source.delay = .milliseconds(2)
+        let june = NaturalVoice(engine: .zonos, name: "June", key: "June", language: "en", character: "Test")
+        let reader = NeuralReader(source: source, output: output), document = document()
+        var words: [NSRange] = []
+        reader.onWord = { if let word = $0 { words.append(word) } }
+        reader.start(document: document, offset: 0, voice: june)
+        await eventually { source.texts.count == 2 }
+        // The second sentence never ends, and somebody goes back to the first one.
+        source.allowed = 1; words = []
+        reader.start(document: document, offset: document.words[2].location, voice: june)
+        output.listen(0.05)
+        await eventually { words.first == document.words[2] }
+        reader.stop()
+    }
+    @Test func aHoleBetweenFinishedSentencesIsFilledOnce() async {
+        let source = FakeSource(), output = FakeOutput(); source.delay = .milliseconds(2)
+        let names = ["red", "green", "blue", "black", "white", "brown", "grey", "pink", "gold", "silver"]
+        let document = document(names.map { "The \($0) sentence has quite a few words in it so that it easily fills one clip all alone by itself without any help from others." }.joined(separator: " "))
+        let reader = NeuralReader(source: source, output: output)
+        // Something later is finished, and what comes after it isn't. Then somebody goes back.
+        reader.start(document: document, offset: document.sentences[1].location, voice: voice)
+        await eventually { source.texts.count == 3 }
+        reader.start(document: document, offset: 0, voice: voice)
+        await eventually { source.texts.contains { $0.contains("silver") } || source.texts.count > 20 }
+        #expect(source.texts.filter { $0.contains("red") }.count == 1)
         reader.stop()
     }
     @Test func aVoiceThatTimesItselfNeedsNoRecognizer() async {

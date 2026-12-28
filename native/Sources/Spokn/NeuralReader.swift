@@ -89,18 +89,24 @@ final class NeuralReader {
         let source = source
         warmup = Task { [weak self] in
             if (try? await source.prepare(voice, timing: true) { _ in }) != nil, !voice.timesItself { self?.isTiming = true }
-            // A real reading warms the models up just as well, and must not wait for this.
-            try? await Self.rehearse(voice, with: source) { self?.loop == nil }
+            // A real reading warms the models up just as well, and must not wait for this. A voice on the GPU is ready
+            // after its first sound.
+            try? await Self.rehearse(voice, with: source, briefly: voice.timesItself) { self?.loop == nil }
+            // Building the first audio engine takes a tenth of a second. Its hardware stays off until something plays.
+            if let self, self.loop == nil, self.document == nil { try? self.output.open(sampleRate: source.sampleRate(of: voice)) }
             self?.warmup = nil
         }
     }
     /// The first run makes macOS compile the models for this Mac, which takes seconds.
     /// Say something short and something long to nobody, before anyone listens.
-    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource, whileTrue goesOn: () -> Bool = { true }) async throws {
+    private static func rehearse(_ voice: NaturalVoice, with source: any SpeechSource, briefly: Bool = false, whileTrue goesOn: () -> Bool = { true }) async throws {
         for text in ["Hello there.", "This is a longer sentence that takes the voice about as long to say as most sentences in an article do."] {
             var audio: [Float] = []
             guard goesOn() else { return }
-            for try await piece in try await source.speak(SpokenText(text, language: voice.language), voice: voice) { guard goesOn() else { return }; audio += piece.samples }
+            for try await piece in try await source.speak(SpokenText(text, language: voice.language), voice: voice) {
+                guard goesOn(), !briefly else { return }
+                audio += piece.samples
+            }
             if audio.isEmpty { throw MacIntegration.CaptureError(message: "The voice stayed silent.") }
             if !voice.timesItself { _ = try await source.words(in: audio, sampleRate: source.sampleRate(of: voice)) }
         }
@@ -136,6 +142,8 @@ final class NeuralReader {
         fill()
         watchBuffer(document)
         guard session == identity else { return }
+        // The voice does one thing at a time. Whatever isn't needed any more must not hold up the jump.
+        cancelDetour(document)
         loop = Task { [weak self] in
             await self?.run(identity)
             if self?.session == identity { self?.loop = nil }
@@ -180,10 +188,22 @@ final class NeuralReader {
         guard session == identity, let voice, let document else { return }
         do {
             // The voice alone is enough to start. The word timer loads while it speaks.
-            try await source.prepare(voice, timing: false) { _ in }
+            let preparation = Task { try await source.prepare(voice, timing: false) { _ in } }
+            defer { preparation.cancel() }
+            var isPrepared = false
+            if output.appended > 0 {
+                // Finished speech plays already. The marks follow it, even if the voice is still busy.
+                Task {
+                    do { try await preparation.value; isPrepared = true }
+                    catch { if session == identity, !(error is CancellationError) { failure = error } }
+                }
+            } else {
+                try await withTaskCancellationHandler { try await preparation.value } onCancel: { preparation.cancel() }
+                isPrepared = true
+            }
             while !Task.isCancelled, session == identity {
                 if let failure { throw failure }
-                generateAhead(document, voice: voice)
+                if isPrepared { generateAhead(document, voice: voice) }
                 fill()
                 followAlong(document)
                 if isFinished(document) { break }
@@ -203,14 +223,17 @@ final class NeuralReader {
         guard let place = tape.last(where: { Double($0.tape) <= heard }) ?? tape.first else { return nil }
         return (place.clip, (Double(place.offset) + max(0, heard - Double(place.tape))) / place.clip.sampleRate)
     }
+    /// The text position where playing goes on from.
+    private var place: Int { playhead?.clip.range.location ?? feed?.offset ?? 0 }
+    /// Ends a generation that isn't the next one the listener will reach, if something else is missing.
+    private func cancelDetour(_ document: ReadingDocument) {
+        guard let clip = generation?.clip, library.gap(from: place, length: document.utf16Count) != nil else { return }
+        if !library.isNext(clip, from: place) { cancelGeneration() }
+    }
     private func generateAhead(_ document: ReadingDocument, voice: NaturalVoice) {
-        let position = playhead?.clip.range.location ?? feed?.offset ?? 0
-        guard let gap = library.gap(from: position, length: document.utf16Count) else { return }
-        if let running = generation {
-            // Keep a running clip only if it lies on the way.
-            if running.clip.range.location >= position, running.clip.end == gap { return }
-            cancelGeneration(); generateAhead(document, voice: voice); return
-        }
+        cancelDetour(document)
+        let position = place
+        guard generation == nil, let gap = library.gap(from: position, length: document.utf16Count) else { return }
         if let playhead, library.ready(from: playhead.clip, time: playhead.time) > lookahead * Double(max(1, rate)) { return }
         library.trim(around: position)
         // Somebody jumped to "Dezember" and back. "Am 27." needs the rest, so that part is spoken again.

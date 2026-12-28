@@ -70,6 +70,12 @@ struct SpeechLibrary {
         while let clip = clip(at: position) { position = clip.end }
         return position < length ? position : nil
     }
+    /// Only other clips lie between a position and this one.
+    func isNext(_ wanted: SpeechClip, from offset: Int) -> Bool {
+        var position = offset
+        while let clip = clip(at: position) { if clip === wanted { return true }; position = clip.end }
+        return false
+    }
     func nextStart(after offset: Int) -> Int? { clips.first { $0.range.location > offset }?.range.location }
     mutating func insert(_ clip: SpeechClip) {
         precondition(!clips.contains { NSIntersectionRange($0.range, clip.range).length > 0 }, "Speech clips must not overlap")
