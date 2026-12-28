@@ -10,10 +10,11 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.8.0")
     ],
     targets: [
-        .executableTarget(name: "Spokn", dependencies: [.product(name: "FluidAudio", package: "FluidAudio"), .product(name: "Sparkle", package: "Sparkle")], path: "native/Sources/Spokn", swiftSettings: [.defaultIsolation(MainActor.self)], linkerSettings: [
+        .target(name: "Zonos", path: "native/Sources/Zonos", linkerSettings: [.linkedFramework("Metal"), .linkedFramework("Accelerate")]),
+        .executableTarget(name: "Spokn", dependencies: ["Zonos", .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "Sparkle", package: "Sparkle")], path: "native/Sources/Spokn", swiftSettings: [.defaultIsolation(MainActor.self)], linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("AVFoundation"),
             .linkedFramework("NaturalLanguage"), .linkedFramework("Carbon"), .linkedFramework("ServiceManagement")
         ]),
-        .testTarget(name: "SpoknTests", dependencies: ["Spokn"], path: "native/Tests/SpoknTests", swiftSettings: [.defaultIsolation(MainActor.self)])
+        .testTarget(name: "SpoknTests", dependencies: ["Spokn", "Zonos"], path: "native/Tests/SpoknTests", swiftSettings: [.defaultIsolation(MainActor.self)])
     ]
 )

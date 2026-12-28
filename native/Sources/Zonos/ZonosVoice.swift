@@ -1,0 +1,27 @@
+import Foundation
+
+/// A voice: 192 numbers that tell the model how somebody sounds.
+///
+/// All come from recordings under a free licence. The German voices are mixed from two people each, the English ones
+/// follow one speaker. `docs/embedded-voices.md` names them.
+public struct ZonosVoice: Sendable, Equatable {
+    public let name: String
+    let numbers: [Float]
+
+    public static func named(_ name: String) -> ZonosVoice? { all.first { $0.name == name } }
+    public static let all: [ZonosVoice] = table.map { name, text in
+        // Two bytes per number.
+        let bytes = [UInt8](Data(base64Encoded: text)!)
+        return ZonosVoice(name: name, numbers: stride(from: 0, to: bytes.count, by: 2).map { Float(Float16(bitPattern: UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8)) })
+    }
+    private static let table: [(String, String)] = [
+        ("Mara", "GSqkLjE1Y7W1sYkyqrM5LIaw8rKutfEl5TS/sC04Q6yUqjav/zXTsC2paLEYqUetaCseNzCsxayJOYArADbRMM6wN7Q2rI+uYLkAs4q0hDS0t1M4aLIOJAixhhfMInK1zrSTtdA6mK+gteIpBTiKNHqxsS8WtR23VjCatWey3i15LVW1+DVIKV+0F65lN5KreS+mM8Cj87Q1rMm0va8FspEyRhmmsMM3SjGTswg0w7RnqrCtgbKctd2x86kfq+Iq3TH/Ilkzba27s6wpDrlgLJKkmK4ctVKtvzmOtYE0PTh6sdkoy614KQW1T7E+GNUmZjDzJzY10jMxtr4kELUZrbmzDzaUNkE5HjXitMiy0TNAsxGwkLY8tEG1QLh3NGsvxLCWOE+1+jcTsncxjaqopw8sVjEStwU4GbLXq9Y5WrS2NBQ3ZKz+LUgpuzAROp0vnq9enYE0pzFytEehojJns1SvkbTFD8YeLjLEtta6UjdGtGin3zWAIjUxnbnULOSu"),
+        ("Ida", "P54iLc2q1rU/tq41XbKpsaSyHLamtEisQTZFr8Ax451ntQ8sCjYatS0r9yjAqRitXzO7OPozJiIYPIgvLzQDsXUxIbWzsCu1r7c/skQvhjfnsgU0pbjisI0lq6+MMHy5ZKkTtCQ8mjkps5cx4TKmrWIrLa5TtJK3/zRItua1jTFEnmuzHTSrJw24aLXENn+yBTmwLWatfrTFNpWxBK2IseIrOi1WqU423TWPtNIm9bVGtFGvjh/Hr0mx5S7zsUM1fzKQLkU1NK7Fs5yd47QUMhkwZrMkrRKyBThitUU0xTYdteowxCn7KX2kEaoNtlA0aBx7rO+lFzI9uJqx0Sh/rSyyzDKjNB83GS+PoB+1uDWFMrUu9LQQuMm0FbcaNNYuvrIGNTi3fKNJsPsbIw/esNYwMbTOs1w4ca9zs9s5xa3VNFs447aOMssxpax2N3EkUDMysUqtmB8Otg+iEiu9tE0uYLIZsUo0ZCqks4W4UzbltLO2LC/5NWE0a7vvLymc"),
+        ("Anton", "Q7TKNbChULloKDw2qCO1qhyuIrRcthg00SY2KrKw8aHUtt4yyK2Xs104WbKONIutizR0N1y4CTE6NicuyzUfoZw0Sa5+MUaoW7HRsrIuJzXQsPir+jOhsaYdx7T2Jwu4PrQitUw417INrdk1XbKfNwaqW7isup+3VLCHufMwNbV/smo2dzhrtpArhrmhIfKw6SqBL6wwJK5ZriatQrVxucm0aq2RuIs0+q8Er1Cx4TF8LWQ4dLXqK1ssFDettxepzrAeMD+68rToshm5U7HtOP+sryejMCKz8DO3NBethKCSOHwyrKRLqMq0G7n4ppS1k7XOtRcscjHoNWC2J60iMN0w+CzOuPOvSqZKu8Me2a97r783NjJcK6AtULEgLry1ZDkvIlqjWTl/JcU4DSxGKTWyJ7Orp+84VDbCtT031zEstTq0XzVUNjEwz68HLP+qbipCsog3XrbPNjis+7OxLk2sBq4mr0etrDM3Lt8tn6mUNbWsc7YgOJY0Lqv/sGk1"),
+        ("Hannes", "pyhVMC4ty7ReMNgxcDPUNeG7Na7tK3G0UDAmsbOztjnBtFctSrZApXk0x7P6LMq06jReNti0Za/bOT40K7ZHEYy4U6loNAKzfjS5tfw2LDEcNCAtubQdN0UwNLSDuHEzibiNru61Eijts0Q0lTf9NTK0lLAVtxe2b6N6IMW3Oreoroi11zhjrL4yYLDRsXuuEbE0KH+yMy2QMl0xETRosKiwHjTrI7C2JzK0qw45SzlTJnU5V7ixNc0tiDQutpAiFSxuNqmzC6pttBM0GK5jLhaxMBkzLbk0vanmtTE18DHnsoUtSLCCuaQw2rbTqLWve7hwtLcoULIdNXi0ejZkt1Qyyjd6NEI0IrBXuQW2yDYduRowMLLCIEmkf7i1tXu3qzcsI2KwSznPq7U01baZpYS1IC1Etium26+qtXo1QbW5qpQx8izwJw21tDKMOV82UjaerUAspi7PL8ywOqxDMbuxQTGGNg4xhzdZMCu0tq+8NF22YbFmsrk0abCfMdw2"),
+        ("June", "ci/MNC0kdi81sOSvyzarMrsa8ozSss+yejimN9csrzhnOM05JTCpMM00HjeSt/e41DuYL8eyOrSUtA8xpbNOMJGv1DhBsFuuwbZpOHWxmLbTK/63SqrnKrIueTk1N3+3/C/WsXQ4zSuJrgu4R7SksPI4rLn6tKI18aykH5U0DzgnqFYwJjkhrVopx6hxtMY46C2vM4AYzzJgNzowiy82LhG1l7IkLL+527ZlsZUgPTbrLXe0ijXxOeK14TcqOO45TK1LNFo3jLhhuAm2wTTQODM1azWfNAC2XLDlL68qu7USNZkuhDYhuwe1j66gr+Qw0bWPMm24hLf8tiY666+OsQK0eTQdMdMzY6x3MHm1J7MiM7c4aaZ0tDs2RTHCN/a4v7bKOIC2cTWENDG0D7LcuAWxh7o2tFg3Pbd1KpCz7rDmtwq1CK6stDQ4MjJgKdI4/CuRKBmwzTb9Mhk2+LNCI++xETX2LfK1jjEAsPQtdzHHNE+2IjGstfA2ILa9M1Y3"),
+        ("Ruth", "9C98O7a4tzF3M10xDy7kt5Oz2TcJMOau/7GPKnc01LCPKz0liLvSMVcyVyinsC60CSwbtKuh8jdWN/Yy9rVzIpUdS6rbN2mtr7bxtF617jD+MlesOLEbtLm2ujPsLn6tYTpXruoyljODtH4w3zJaOV+22jg0tZgwkKdWMDwyw7LZMXOz1Cm1tCAnYKYTOPCsUDfprsiyI7dUtOy1/ramssSxe7fAMk4y7rXXrZUzDzJbol42GTJ4PGyc0LUpK+A4WzIKNsm1ljEctRU0lbOfsoOw2jZitXEoVCvaNa4sOC95qygwqDQxMS60fLB+t7uvbDPHMTmxXTM4NwG0haxHLRA1ALRWNqG1P7QYuFu4I7MAMUU2rrkBsD4xWjcULPY11TQosr0oTa9Dra6x2C5yMyWxwrRNNPkuWSRGuH05xSwKLMIvNpeTMEwxvbAxMEWujJUeNRa3XTPesQe2B7Yussa0ya+ENUY1QTQCMlu2VS0LNXa0rbDqNNSyWpnFruS3"),
+        ("Henry", "CTYNI20ynqhXNEiunK4NLH25cbJgNcG1Fi/Uniy4ADlQsQopyK1pjBkuh7Zitu+ywTRUMrS0cbUPOLK1kyIGMBK2+DGptk+43joluPE4rSkRqtE3ibVaMrAyebR1tIyxXbICMEwzZK7tLxg5JiKjMkMy5bKRo8MwAzKsr/q0h7kfsbo0WTgdshIteLpmrjw4X6M6uH2xxTHpN4qqMTZIqMu1Dy8/sX4sV7TdN0w4rDZRIvI3TrXfNyAzQDbYtVux3DCMLdgyYLSntUOsibQfLLO2wiXxLTwzxriAtuokhzf0tQcwbirPtRor5bmaNFe1YLQquH01dLXWMZ00MjT0NAwwbzBwLFs01LFntFivojEjrsumBS8MF900S7ZEsSW4BzQMsD2vEjn5K1KkXbQLs4iwzrGrtTg0drDonXo4CDBQrL21zDUJtmUwNy27ODmw2jTpqHUpzTLsNB63GbfLMy4wHDAmk2Q1QTSqMf6mc7gCOym3ArQctmkzJChzM3s2"),
+        ("Owen", "YLQvtqQieDNwsjg26TUVIza4mDABODc13aRdNVwpHznXLIY0ua7epuE1KjQUNsq2rbMCr6ipbjGbOR6tJ7VPMCy5nailOLozXTTgLRswRTZmKKY1vqdVNfgtdTOLsB6rjrCBMMk2mS+eNlk4VyWUNC64TiETNrctZqwDsv819x14MMY1MzaOM3u4+bAlshopjTHAK0EqtyV6tQUy/CzXKfq1lTR+NIw0ZLhcqNU4dSm6MDwttzIgqFutSiFfseoPZbGfOes3Bjjypwe0Pqq4N6Wo5zWpNWw0xLAANHQ6nDIhsTY45C+MssYwFbziMZMsgrWNtuomZay7NpwzmzC/tqkyKKOmKQMyuS/hMOa5s63hLZCUirKwr98qoriDNWMp+q4hKiC2KDkvNEOtdbLwsserkK4VutK0g7eYtoQ1WTkRMOK4rDiCuIS0tjawMCYlKDAxLumxrDHNNim1HreErzo4RbUhKJezLDNpMOYwhrVfMaUwpbUfNRGgI7xOrA8t")
+    ]
+}
