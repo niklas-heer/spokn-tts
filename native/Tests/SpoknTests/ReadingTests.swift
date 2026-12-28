@@ -173,7 +173,8 @@ import AppKit
         defer { preferences.removePersistentDomain(forName: suite) }
         func picture(_ name: String, text: String?, word: String?, dark: Bool, size: NSSize = FloatingPanelController.standardSize, prepare: (ReaderController) -> Void = { _ in }) throws {
             // Every natural voice counts as installed, as on a Mac that has been used for a while.
-            let speech = SpeechController(preferences: preferences, neural: NeuralReader(source: FakeSource(), output: FakeOutput()))
+            let source = FakeSource(); source.hasZonos = true
+            let speech = SpeechController(preferences: preferences, neural: NeuralReader(source: source, output: FakeOutput()))
             let controller = FloatingPanelController(preferences: preferences, speech: speech), reader = controller.reader
             controller.window?.setContentSize(size)
             reader.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -218,7 +219,7 @@ import AppKit
         try picture("wide", text: markdown, word: "reeds", dark: false, size: NSSize(width: 940, height: 520))
         try picture("welcome-light", text: nil, word: nil, dark: false)
         try picture("welcome-dark", text: nil, word: nil, dark: true)
-        try picture("message", text: markdown, word: "entries", dark: false) { $0.strip.show(.init(text: "Alba stopped.", isError: true, actions: [.init(title: "Retry") {}, .init(title: "Voices") {}])) }
+        try picture("message", text: markdown, word: "entries", dark: false) { $0.strip.show(.init(text: "June stopped.", isError: true, actions: [.init(title: "Retry") {}, .init(title: "Voices") {}])) }
         try picture("detached", text: long, word: "hide", dark: true) { reader in
             reader.scroll.contentView.scroll(to: NSPoint(x: 0, y: 420))
             #expect(!reader.guide.isFollowing)
