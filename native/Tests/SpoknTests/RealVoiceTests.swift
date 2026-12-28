@@ -58,7 +58,8 @@ import AppKit
         let begin = Date()
         reader.start(document: document, offset: 0, voice: voice)
         try await wait(40) { finished || failure != nil }
-        let marked = Set(words.map(\.0.location)).count
+        let places = Set(words.map(\.0.location)), marked = places.count
+        print("REAL \(Self.language) without a mark:", document.words.filter { !places.contains($0.location) }.map { (document.text as NSString).substring(with: $0) }.joined(separator: ", "))
         print("REAL \(Self.language) at 2x: \(reader.underruns) underruns, \(marked)/\(document.words.count) words marked, \(String(format: "%.1f", Date().timeIntervalSince(begin))) s")
         #expect(finished)
         #expect(reader.underruns == 0)

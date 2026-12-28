@@ -22,6 +22,9 @@ nonisolated struct SpokenText: Sendable, Equatable {
         text = writer.words.isEmpty ? "" : String(String.UnicodeScalarView(writer.out))
     }
 
+    /// The text exactly as written, to compare it with the one above.
+    init(verbatim text: String) { self.text = text; words = [] }
+
     /// The words of a displayed text, cut where the voice cuts them: "⌘⇧S" and "$5.50" are one place each.
     ///
     /// `tokens` are the words a tokenizer finds. They stay in ordinary prose. Only around symbols, digits and

@@ -1,9 +1,10 @@
 import FluidAudio
 import Foundation
+import Zonos
 
 /// A synthesized voice that runs on this Mac.
 nonisolated struct NaturalVoice: Sendable, Equatable {
-    enum Engine: String, Sendable { case pocket, supertonic }
+    enum Engine: String, Sendable { case pocket, supertonic, zonos }
     let engine: Engine
     let name: String
     let key: String
@@ -11,20 +12,32 @@ nonisolated struct NaturalVoice: Sendable, Equatable {
     /// How the voice sounds, in a word or two.
     let character: String
     var identifier: String { "\(engine.rawValue).\(language).\(key)" }
+    /// The engine knows when it says each word. The others need a recognizer that listens to them.
+    var timesItself: Bool { engine == .zonos }
     /// Megabytes to download before the first word, with and without the shared word timing.
     func downloadSize(timingInstalled: Bool) -> Int {
-        let voice = engine == .supertonic ? 210 : language == "fr" ? 720 : 450
-        return voice + (timingInstalled ? 0 : 470)
+        let voice = switch engine {
+        case .zonos: ZonosFiles.downloadSize
+        case .supertonic: 210
+        case .pocket: language == "fr" ? 720 : 450
+        }
+        return voice + (timesItself || timingInstalled ? 0 : 470)
     }
 
     /// Best voice first: the first one is what Automatic uses.
-    static func voices(for language: String) -> [NaturalVoice] {
+    static func voices(for language: String, withZonos: Bool = ZonosEngine.isSupported) -> [NaturalVoice] {
+        let zonos = withZonos ? (zonosVoices[language] ?? []).map { NaturalVoice(engine: .zonos, name: $0.0, key: $0.0, language: language, character: $0.1) } : []
         let pocket = (pocketVoices[language] ?? []).map { NaturalVoice(engine: .pocket, name: $0.0, key: $0.1, language: language, character: $0.2) }
         let supertonic = supertonicLanguages.contains(language) ? supertonicVoices.map {
             NaturalVoice(engine: .supertonic, name: $0.0, key: $0.1, language: language, character: $0.2)
         } : []
-        return supertonic + pocket
+        return zonos + supertonic + pocket
     }
+    /// The model speaks 43 languages. These are the ones we have compared, with voices made for Spokn.
+    private static let zonosVoices: [String: [(String, String)]] = [
+        "de": [("Mara", "Lively, a little low"), ("Ida", "Bright"), ("Anton", "Deep and lively"), ("Hannes", "Deep and clear")],
+        "en": [("June", "Clear and calm"), ("Ruth", "Low and expressive"), ("Henry", "Deep, British"), ("Owen", "Deep, Scottish")]
+    ]
     /// Only voices whose recordings allow commercial use. Kyutai also publishes some that do not.
     private static let pocketVoices: [String: [(String, String, String)]] = [
         "en": [("Alba", "alba", "Warm and lively"), ("Jane", "jane", "Woman’s voice"), ("Michael", "michael", "Man’s voice")],

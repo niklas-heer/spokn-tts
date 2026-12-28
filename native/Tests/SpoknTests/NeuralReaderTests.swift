@@ -37,12 +37,14 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
         missing.remove(voice.key)
     }
     func sampleRate(of voice: NaturalVoice) -> Double { Self.rate }
-    func isInstalled(_ voice: NaturalVoice) -> Bool { !missing.contains(voice.key) }
-    func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
+    /// Not every Mac can run them, so tests that need them say so.
+    var hasZonos = false
+    func isInstalled(_ voice: NaturalVoice) -> Bool { (hasZonos || voice.engine != .zonos) && !missing.contains(voice.key) }
+    func speak(_ text: SpokenText, voice: NaturalVoice) async throws -> AsyncThrowingStream<SpeechPiece, Error> {
         if failing || mute == voice.key { throw MacIntegration.CaptureError(message: "no voice") }
-        let words = SpokenText(text, language: "en")
-        let names = words.words.map { (text as NSString).substring(with: $0.spoken) }
-        let number = lock.withLock { spokenTexts.append(text); spelled[spokenTexts.count] = names; return spokenTexts.count }
+        let names = text.words.map { (text.text as NSString).substring(with: $0.spoken) }
+        let words = voice.timesItself ? text.words.enumerated().map { AudioWord(range: $0.element.source, start: Double($0.offset) / 10, end: Double($0.offset) / 10 + 0.09) } : []
+        let number = lock.withLock { spokenTexts.append(text.phrased); spelled[spokenTexts.count] = names; return spokenTexts.count }
         let delay = delay
         return AsyncThrowingStream { continuation in
             let task = Task { [weak self] in
@@ -50,7 +52,7 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
                     if delay != .zero { try? await Task.sleep(for: delay) }
                     while let self, self.allowed <= index, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
                     if Task.isCancelled { break }
-                    continuation.yield(Array(repeating: Float(number) + Float(index) / 1_000, count: 100))
+                    continuation.yield(SpeechPiece(samples: Array(repeating: Float(number) + Float(index) / 1_000, count: 100), words: Array(words.prefix(index + 1))))
                 }
                 continuation.finish()
             }
@@ -147,6 +149,24 @@ final class FakeOutput: SpeechOutput {
         let reader = NeuralReader(source: source, output: output)
         reader.start(document: document(), offset: 0, voice: voice)
         await eventually("The first pieces play while the rest is still being made") { output.appended == 300 }
+        reader.stop()
+    }
+    @Test func aVoiceThatTimesItselfNeedsNoRecognizer() async {
+        let source = FakeSource(), output = FakeOutput(); source.hasZonos = true; source.holdsTiming = true; source.unheard = .max
+        let reader = NeuralReader(source: source, output: output), document = document()
+        var words: [NSRange] = []
+        reader.onWord = { if let word = $0 { words.append(word) } }
+        reader.start(document: document, offset: 0, voice: NaturalVoice(engine: .zonos, name: "June", key: "June", language: "en", character: "Test"))
+        await eventually { output.appended > 100 }
+        output.listen(0.05)
+        for count in 1...document.words.count {
+            await eventually("Word \(count)") { words.count == count }
+            await eventually { output.appended - output.consumed >= 100 || count >= document.words.count - 1 }
+            output.listen(0.1)
+        }
+        #expect(words == document.words)
+        // Without a recognizer the others would get one clip per sentence. This one keeps short sentences together.
+        #expect(source.texts.count == clips)
         reader.stop()
     }
     @Test func theVoiceDoesNotWaitForTheWordTimer() async {

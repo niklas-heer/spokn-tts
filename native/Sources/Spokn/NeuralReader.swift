@@ -1,10 +1,16 @@
 import Foundation
 
+/// Some speech. An engine that knows when it says each word also gives all words of the text so far.
+nonisolated struct SpeechPiece: Sendable {
+    var samples: [Float]
+    var words: [AudioWord] = []
+}
+
 /// A synthesized voice and the recognizer that times its words.
 nonisolated protocol SpeechSource: Sendable {
     func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws
     /// Speech in small pieces, as fast as the voice makes it. Ending the iteration stops the work.
-    func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error>
+    func speak(_ text: SpokenText, voice: NaturalVoice) async throws -> AsyncThrowingStream<SpeechPiece, Error>
     func words(in samples: [Float], sampleRate: Double) async throws -> [WordAlignment.Heard]
     func sampleRate(of voice: NaturalVoice) -> Double
     /// Everything the voice needs is on this Mac.
@@ -82,7 +88,7 @@ final class NeuralReader {
         guard warmup == nil, source.isInstalled(voice) else { return }
         let source = source
         warmup = Task { [weak self] in
-            if (try? await source.prepare(voice, timing: true) { _ in }) != nil { self?.isTiming = true }
+            if (try? await source.prepare(voice, timing: true) { _ in }) != nil, !voice.timesItself { self?.isTiming = true }
             // A real reading warms the models up just as well, and must not wait for this.
             try? await Self.rehearse(voice, with: source) { self?.loop == nil }
             self?.warmup = nil
@@ -94,9 +100,9 @@ final class NeuralReader {
         for text in ["Hello there.", "This is a longer sentence that takes the voice about as long to say as most sentences in an article do."] {
             var audio: [Float] = []
             guard goesOn() else { return }
-            for try await piece in try await source.speak(text, voice: voice) { guard goesOn() else { return }; audio += piece }
+            for try await piece in try await source.speak(SpokenText(text, language: voice.language), voice: voice) { guard goesOn() else { return }; audio += piece.samples }
             if audio.isEmpty { throw MacIntegration.CaptureError(message: "The voice stayed silent.") }
-            _ = try await source.words(in: audio, sampleRate: source.sampleRate(of: voice))
+            if !voice.timesItself { _ = try await source.words(in: audio, sampleRate: source.sampleRate(of: voice)) }
         }
     }
     func isInstalled(_ voice: NaturalVoice) -> Bool { source.isInstalled(voice) }
@@ -209,7 +215,7 @@ final class NeuralReader {
         library.trim(around: position)
         // Somebody jumped to "Dezember" and back. "Am 27." needs the rest, so that part is spoken again.
         while let next = library.nextStart(after: gap), document.isInsideExpression(next), let clip = library.clip(at: next) { library.remove(clip) }
-        let range = SpeechPlan.range(in: document, from: gap, before: library.nextStart(after: gap), single: timing && !isTiming)
+        let range = SpeechPlan.range(in: document, from: gap, before: library.nextStart(after: gap), single: timing && !isTiming && !voice.timesItself)
         guard range.length > 0 else { return }
         let spoken = SpokenText((document.text as NSString).substring(with: range), language: document.language)
         let clip = SpeechClip(range: range, spoken: spoken, sampleRate: source.sampleRate(of: voice))
@@ -230,16 +236,17 @@ final class NeuralReader {
         generation = (clip, task)
     }
     private func generate(_ clip: SpeechClip, voice: NaturalVoice) async throws {
-        for try await piece in try await source.speak(clip.spoken.phrased, voice: voice) {
+        for try await piece in try await source.speak(clip.spoken, voice: voice) {
             try Task.checkCancellation()
-            clip.append(piece)
+            clip.append(piece.samples)
+            if timing, voice.timesItself { clip.words = piece.words.map { AudioWord(range: NSRange(location: clip.range.location + $0.range.location, length: $0.range.length), start: $0.start, end: $0.end) } }
             fill()
-            if timing, aligning == nil, needsTimes(clip) { align(clip, final: false) }
+            if timing, !voice.timesItself, aligning == nil, needsTimes(clip) { align(clip, final: false) }
         }
         try Task.checkCancellation()
         clip.complete = true
         fill()
-        guard timing else { return }
+        guard timing, !voice.timesItself else { return }
         // Timing runs beside the next clip, so the voice never waits for it.
         align(clip, final: true)
     }

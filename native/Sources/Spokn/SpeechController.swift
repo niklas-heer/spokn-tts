@@ -147,7 +147,10 @@ import AppKit
     }
     func declineOffer() { preferences.set(true, forKey: "native.offer.declined"); onChange?() }
 
-    private func size(of voice: NaturalVoice) -> String { "\(voice.downloadSize(timingInstalled: WordTimer.isInstalled)) MB" }
+    private func size(of voice: NaturalVoice) -> String { Self.size(megabytes: voice.downloadSize(timingInstalled: WordTimer.isInstalled)) }
+    static func size(megabytes: Int) -> String {
+        megabytes < 1_000 ? "\(megabytes) MB" : "\((Double(megabytes) / 1_000).formatted(.number.precision(.fractionLength(1)).locale(Design.locale))) GB"
+    }
 
     // MARK: Downloads
     private func fetch(_ voice: NaturalVoice) {

@@ -1,29 +1,45 @@
 import FluidAudio
 import Foundation
+import Metal
+import Zonos
 
-/// All natural voices behind one door: finds the engine for a voice and times its words.
+/// All natural voices behind one door: finds the engine for a voice and, if it needs that, times its words.
 /// Inference lives on actors, away from AppKit's event loop.
 nonisolated final class SpeechEngines: SpeechSource {
-    static var directory: URL { URL.applicationSupportDirectory.appendingPathComponent("Spokn/Models", isDirectory: true) }
-    private let pocket = PocketEngine(), supertonic = SupertonicEngine(), timer = WordTimer()
+    /// `SPOKN_MODELS` names another folder, for example to check a download without touching the real one.
+    static let directory = ProcessInfo.processInfo.environment["SPOKN_MODELS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? URL.applicationSupportDirectory.appendingPathComponent("Spokn/Models", isDirectory: true)
+    private let pocket = PocketEngine(), supertonic = SupertonicEngine(), zonos = ZonosEngine(), timer = WordTimer()
     private let turns = Turns()
 
     func isInstalled(_ voice: NaturalVoice) -> Bool {
-        WordTimer.isInstalled && (voice.engine == .pocket ? PocketEngine.isInstalled(voice) : SupertonicEngine.isInstalled(voice))
+        switch voice.engine {
+        case .pocket: WordTimer.isInstalled && PocketEngine.isInstalled(voice)
+        case .supertonic: WordTimer.isInstalled && SupertonicEngine.isInstalled(voice)
+        case .zonos: ZonosEngine.isInstalled
+        }
     }
     func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
         let reporter = PreparationReporter(progress)
         switch voice.engine {
         case .pocket: try await turns.take("pocket.\(voice.language)") { [pocket] in try await pocket.prepare(voice, reporter: reporter) }
         case .supertonic: try await turns.take("supertonic") { [supertonic] in try await supertonic.prepare(voice, reporter: reporter) }
+        case .zonos: try await turns.take("zonos") { [zonos] in try await zonos.prepare(voice, reporter: reporter) }
         }
-        if timing { try await turns.take("timing") { [timer] in try await timer.prepare(reporter: reporter) } }
+        if timing, !voice.timesItself { try await turns.take("timing") { [timer] in try await timer.prepare(reporter: reporter) } }
     }
-    func sampleRate(of voice: NaturalVoice) -> Double { voice.engine == .pocket ? 24_000 : Double(Supertonic3Constants.sampleRate) }
-    func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
+    func sampleRate(of voice: NaturalVoice) -> Double {
         switch voice.engine {
-        case .pocket: try await pocket.speak(text, voice: voice)
-        case .supertonic: await supertonic.speak(text, voice: voice)
+        case .pocket: 24_000
+        case .supertonic: Double(Supertonic3Constants.sampleRate)
+        case .zonos: ZonosModel.sampleRate
+        }
+    }
+    func speak(_ text: SpokenText, voice: NaturalVoice) async throws -> AsyncThrowingStream<SpeechPiece, Error> {
+        switch voice.engine {
+        case .pocket: try await pocket.speak(text.phrased, voice: voice)
+        case .supertonic: await supertonic.speak(text.phrased, voice: voice)
+        case .zonos: zonos.speak(text, voice: voice)
         }
     }
     func words(in samples: [Float], sampleRate: Double) async throws -> [WordAlignment.Heard] {
@@ -108,14 +124,14 @@ actor PocketEngine {
         }
         recent.removeAll { $0 == voice.pack }; recent.append(voice.pack)
     }
-    func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<[Float], Error> {
+    func speak(_ text: String, voice: NaturalVoice) async throws -> AsyncThrowingStream<SpeechPiece, Error> {
         guard let manager = managers[voice.pack] else { throw NotLoaded() }
         let frames = try await manager.synthesizeStreaming(text: text.replacingOccurrences(of: "\u{A0}", with: " "), voice: voice.key)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 var softener = SibilanceFilter()
                 do {
-                    for try await frame in frames { continuation.yield(softener.process(frame.samples)) }
+                    for try await frame in frames { continuation.yield(SpeechPiece(samples: softener.process(frame.samples))) }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
             }
@@ -159,7 +175,7 @@ actor SupertonicEngine {
             manager = next
         }
     }
-    func speak(_ text: String, voice: NaturalVoice) -> AsyncThrowingStream<[Float], Error> {
+    func speak(_ text: String, voice: NaturalVoice) -> AsyncThrowingStream<SpeechPiece, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -167,13 +183,97 @@ actor SupertonicEngine {
                     for (index, clause) in ClauseSplitter.split(SupertonicText.prepared(text, language: voice.language)).enumerated() {
                         try Task.checkCancellation()
                         let speech = try await manager.synthesize(text: clause, language: voice.language, style: style, speed: SupertonicText.speed(for: voice.language))
-                        if index > 0 { continuation.yield(Array(repeating: 0, count: Supertonic3Constants.sampleRate / 20)) }
-                        continuation.yield(speech.samples)
+                        if index > 0 { continuation.yield(SpeechPiece(samples: Array(repeating: 0, count: Supertonic3Constants.sampleRate / 20))) }
+                        continuation.yield(SpeechPiece(samples: speech.samples))
                     }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+/// Zyphra's ZONOS3-Mini on the GPU. It streams, and it knows itself when it says each word.
+actor ZonosEngine {
+    private var model: ZonosModel?
+    private var release: Task<Void, Never>?
+    /// The model waits for the GPU while it speaks, so it gets a thread of its own.
+    private nonisolated let queue = DispatchSerialQueue(label: "de.niklas-heer.spokn.zonos", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    nonisolated private static let device = MTLCreateSystemDefaultDevice()
+    nonisolated static let isSupported = device.map(ZonosModel.isSupported) ?? false
+    nonisolated private static var folder: URL { SpeechEngines.directory.appendingPathComponent("zonos3-mini") }
+    nonisolated static var isInstalled: Bool { ZonosFiles.areInstalled(in: folder) }
+    /// The weights take 1.2 GB of memory while they are in use, and loading them again takes a tenth of a second.
+    private static let patience: Duration = .seconds(600)
+
+    func prepare(_ voice: NaturalVoice, reporter: PreparationReporter) async throws {
+        if !Self.isInstalled {
+            reporter.report(.voice)
+            try await ZonosFiles.install(in: Self.folder) { reporter.report(.voice, $0) }
+        }
+        if model == nil { reporter.report(.loading); _ = try load() }
+    }
+    private func load() throws -> ZonosModel {
+        release?.cancel()
+        release = Task { [weak self] in
+            try? await Task.sleep(for: Self.patience)
+            if !Task.isCancelled { await self?.forget() }
+        }
+        if let model { return model }
+        guard let device = Self.device, Self.isInstalled else { throw NotLoaded() }
+        let next = try ZonosModel(folder: Self.folder, device: device)
+        model = next
+        return next
+    }
+    private func forget() { model = nil }
+
+    nonisolated func speak(_ text: SpokenText, voice: NaturalVoice) -> AsyncThrowingStream<SpeechPiece, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do { try await self.speak(text, voice: voice, to: continuation); continuation.finish() }
+                catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+    private func speak(_ spoken: SpokenText, voice: NaturalVoice, to continuation: AsyncThrowingStream<SpeechPiece, Error>.Continuation) throws {
+        try Task.checkCancellation()
+        guard let sound = ZonosVoice.named(voice.key) else { throw NotLoaded() }
+        let marks = ZonosText.marks(of: spoken)
+        try load().speak(spoken.text, words: marks.map(\.start), voice: sound, pace: ZonosText.pace(for: voice.language), pause: ZonosText.pause(after: spoken.text)) { piece in
+            let words = zip(marks, piece.words).map { AudioWord(range: $0.source, start: $1.lowerBound, end: $1.upperBound) }
+            continuation.yield(SpeechPiece(samples: piece.samples, words: words))
+            return !Task.isCancelled
+        }
+    }
+}
+
+/// How Spokn talks to ZONOS3-Mini. It reads ordinary text, line breaks and loanwords included, so nothing is respelled.
+nonisolated enum ZonosText {
+    /// Where the model should note the time, in UTF-8 bytes, and which place on screen that belongs to. "Command Shift S"
+    /// is one place.
+    static func marks(of spoken: SpokenText) -> [(start: Int, source: NSRange)] {
+        let text = spoken.text.utf16
+        var marks: [(start: Int, source: NSRange)] = [], index = text.startIndex, units = 0, bytes = 0
+        for word in spoken.words where word.source != marks.last?.source {
+            let next = text.index(index, offsetBy: word.spoken.location - units)
+            bytes += spoken.text.utf8.distance(from: index, to: next)
+            index = next; units = word.spoken.location
+            marks.append((bytes, word.source))
+        }
+        return marks
+    }
+    /// On a scale up to 30. We compared several: these sound natural, and the voice stops where the text does.
+    static func pace(for language: String) -> Int { language == "de" ? 6 : 10 }
+    /// The silence before the next sentence. A long sentence may be cut at a comma or between words.
+    static func pause(after text: String) -> TimeInterval {
+        switch text.last(where: { !$0.isWhitespace && !"\"'”“’»«)]".contains($0) }) {
+        case ",", ";", "–", "—": 0.2
+        case let last? where last.isLetter || last.isNumber: 0.3
+        default: 0.4
         }
     }
 }

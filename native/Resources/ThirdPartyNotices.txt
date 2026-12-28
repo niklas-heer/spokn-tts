@@ -1,5 +1,47 @@
 Spokn — third-party attribution
 
+ZONOS3-Mini: Zyphra. https://huggingface.co/Zyphra/ZONOS3-Mini
+MLX conversion: https://huggingface.co/mlx-community/ZONOS3-Mini
+Model weights: Apache License 2.0, whose text follows below. Spokn stores some
+tables with fewer bits after the download. Spokn's code for the model is adapted
+from https://github.com/Zyphra/ZONOS3-Mini under this license:
+
+MIT License
+
+Copyright (c) 2026 Zyphra, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The voices for ZONOS3-Mini are made from these recordings. Changed: turned into
+synthetic voices.
+Mara, Ida, Anton: CML-TTS Dataset (Oliveira et al., 2023), German, LibriVox
+readers AliceG, Christina Lindgruen, Katharina Glowalla and Traxxo, CC BY 4.0.
+https://www.openslr.org/146/
+Anton, Hannes, June, Henry, Owen: CSTR VCTK Corpus 0.92, speakers p345, p232,
+p318 and p284 (Yamagishi, Veaux, MacDonald; University of Edinburgh), CC BY 4.0.
+https://datashare.ed.ac.uk/handle/10283/3443
+Hannes: Thorsten-Voice Dataset 2022.10 (Thorsten Müller), CC0 1.0.
+https://huggingface.co/datasets/Thorsten-Voice/TV-44kHz-Full
+Ruth: Voice Dataset (Kathleen), rhasspy, CC0 1.0.
+https://github.com/rhasspy/dataset-voice-kathleen
+https://creativecommons.org/licenses/by/4.0/legalcode
+
 Pocket TTS: Copyright Kyutai. https://github.com/kyutai-labs/pocket-tts
 Core ML model conversions: Fluid Inference.
 https://huggingface.co/FluidInference/pocket-tts-coreml

@@ -253,10 +253,12 @@ import AppKit
         speech.skip(-1)
         #expect(speech.cursor.restartOffset == sentences[1].location)
     }
-    @Test func supertonicComesFirstInEveryLanguage() {
-        for language in ["en", "de", "fr", "nl"] { #expect(NaturalVoice.voices(for: language).first?.identifier == "supertonic.\(language).F3") }
-        let engines = NaturalVoice.voices(for: "en").map(\.engine)
-        #expect(engines == engines.filter { $0 == .supertonic } + engines.filter { $0 == .pocket })
+    @Test func theBestEngineComesFirst() {
+        for language in ["en", "de", "fr", "nl"] { #expect(NaturalVoice.voices(for: language, withZonos: false).first?.identifier == "supertonic.\(language).F3") }
+        #expect(NaturalVoice.voices(for: "de", withZonos: true).first?.identifier == "zonos.de.Mara")
+        #expect(NaturalVoice.voices(for: "fr", withZonos: true).first?.identifier == "supertonic.fr.F3")
+        let engines = NaturalVoice.voices(for: "en", withZonos: true).map(\.engine)
+        #expect(engines == [NaturalVoice.Engine.zonos, .supertonic, .pocket].flatMap { engine in engines.filter { $0 == engine } })
     }
     @Test func aChosenPocketVoiceStays() throws {
         let suite = "SpoknTests.\(UUID().uuidString)"
@@ -292,7 +294,7 @@ import AppKit
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
         #expect(speech.naturalVoice == nil)
-        #expect(speech.naturalVoiceOffer?.name == "Nora")
+        #expect(speech.naturalVoiceOffer?.name == NaturalVoice.voices(for: "en").first?.name)
         #expect(speech.voiceOptions.filter { $0.kind == .natural }.allSatisfy { !$0.isReady })
     }
     /// Whoever selects text never sees the welcome page, so the offer comes when an Apple voice is done.
@@ -303,12 +305,13 @@ import AppKit
         defer { defaults.removePersistentDomain(forName: suite) }
         let source = FakeSource(); source.missing = Set(NaturalVoice.voices(for: "en").map(\.key))
         let speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        let best = try #require(NaturalVoice.voices(for: "en").first?.name)
         let controller = FloatingPanelController(preferences: defaults, speech: speech), strip = try #require(controller.reader.strip)
         controller.reader.load(CapturedText(content: NSAttributedString(string: "One sentence is enough for this little test."), source: "Test"))
         #expect(speech.offerAfterReading == nil && strip.message == nil)
         speech.skip(1)
-        #expect(speech.state == .finished && speech.offerAfterReading?.name == "Nora")
-        #expect(strip.message?.text == "Nora sounds more natural.")
+        #expect(speech.state == .finished && speech.offerAfterReading?.name == best)
+        #expect(strip.message?.text == "\(best) sounds more natural.")
         #expect(strip.message?.actions.map(\.title).last == "Not Now")
         if let folder = ProcessInfo.processInfo.environment["SPOKN_OFFER_PICTURE"] {
             controller.reader.view.layoutSubtreeIfNeeded()

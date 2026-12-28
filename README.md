@@ -15,7 +15,7 @@ A little space to listen. Select text anywhere, press **⌘⇧S**, and a quiet f
   </picture>
 </p>
 
-Built entirely with **Swift 6 and AppKit**: `NSPanel`, TextKit, Natural Language, and AVFoundation. No web view, JavaScript runtime, Python service, account, or cloud synthesis. The natural voices, Pocket TTS and Supertonic, run on your Mac through Core ML and FluidAudio.
+Built entirely with **Swift 6 and AppKit**: `NSPanel`, TextKit, Natural Language, and AVFoundation. No web view, JavaScript runtime, Python service, account, or cloud synthesis. The natural voices run on your Mac: ZONOS3-Mini on the GPU through Spokn’s own Metal code, Supertonic and Pocket TTS through Core ML and FluidAudio.
 
 ## Why Spokn
 
@@ -61,7 +61,7 @@ Spokn sends Copy to the source app to keep formatting and restores the prior cli
 
 ### Natural voices
 
-Pick a natural voice in the list and Spokn downloads it, together with a model that times the words. The current voice keeps reading until the new one is ready. See [voice details](docs/embedded-voices.md) for the engines, sizes, measurements and licences.
+The best voices for English and German are ZONOS3-Mini’s, a download of 1.4 GB. Supertonic is smaller and speaks 24 languages. Pick a natural voice in the list and Spokn downloads it, if it needs one together with a model that times the words. The current voice keeps reading until the new one is ready. See [voice details](docs/embedded-voices.md) for the engines, sizes, measurements and licences.
 
 ## Automation
 
@@ -114,13 +114,14 @@ Opt-in voice checks download the real models: `mise run test-voices` measures st
 ## Structure
 
 - `native/Sources/Spokn` — floating AppKit panel, rich text, language detection, speech, macOS integration, and `spokn://` automation.
+- `native/Sources/Zonos` — ZONOS3-Mini on the GPU: download, language model, codec and word times.
 - `native/Tests/SpoknTests` — speech offsets, native behavior, and automation URL tests.
 - `native/Resources` — app icon (with editable SVG source) and third-party notices.
 - `scripts` — app bundle packaging, version bump, installation, and signed release.
 - `docs` — voice documentation and README images.
 - [`website`](website/README.md) contains the browser demo and its build, test and deployment instructions.
 
-The display and speech engine share one immutable UTF-16 text representation. Each utterance has a session identity, so stale callbacks from a stopped or replaced utterance cannot move the highlights. Natural voices are timed by a recognizer that listens to the finished audio; the marker follows the position you hear, not the position being generated. A word the recognizer missed keeps the sentence mark instead of a guessed time.
+The display and speech engine share one immutable UTF-16 text representation. Each utterance has a session identity, so stale callbacks from a stopped or replaced utterance cannot move the highlights. ZONOS3-Mini knows when it says each word. Other natural voices are timed by a recognizer that listens to the finished audio. The marker follows the position you hear, not the position being generated. A word the recognizer missed keeps the sentence mark instead of a guessed time.
 
 ## License
 

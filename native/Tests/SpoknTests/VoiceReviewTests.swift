@@ -42,7 +42,7 @@ import FluidAudio
     }
     static func speak(_ text: String, voice: NaturalVoice, with source: SpeechEngines) async throws -> [Float] {
         var samples: [Float] = []
-        for try await piece in try await source.speak(text, voice: voice) { samples += piece }
+        for try await piece in try await source.speak(SpokenText(verbatim: text), voice: voice) { samples += piece.samples }
         return samples
     }
 
