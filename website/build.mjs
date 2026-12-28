@@ -3,7 +3,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const file = (name) => new URL(name, import.meta.url);
 rmSync(file("dist"), { recursive: true, force: true });
 cpSync(file("public"), file("dist"), { recursive: true });
-for (const image of ["icon.png", "reader-light.png", "reader-dark.png"]) {
+for (const image of ["icon.png", "reader-light.png", "reader-dark.png", "social.png"]) {
   cpSync(file("../docs/images/" + image), file("dist/" + image));
 }
 
