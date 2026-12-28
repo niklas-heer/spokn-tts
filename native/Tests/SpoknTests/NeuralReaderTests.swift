@@ -170,6 +170,24 @@ final class FakeOutput: SpeechOutput {
         await eventually("The old sentence never ends by itself") { source.texts.count == 2 && output.appended == 300 }
         reader.stop()
     }
+    @Test func aSentenceThatIsJustBeginningPlaysBeforeItIsFinished() async {
+        let source = FakeSource(), output = FakeOutput(); source.isSingleMinded = true; source.hasZonos = true; source.allowed = 0
+        let june = NaturalVoice(engine: .zonos, name: "June", key: "June", language: "en", character: "Test")
+        let reader = NeuralReader(source: source, output: output), document = document()
+        var words: [NSRange] = []
+        reader.onWord = { if let word = $0 { words.append(word) } }
+        reader.rate = 2
+        reader.start(document: document, offset: 0, voice: june)
+        await eventually { source.texts.count == 1 }
+        // Somebody clicks its first word before there is any sound.
+        reader.start(document: document, offset: 0, voice: june)
+        source.allowed = 8
+        await eventually("0.8 s are enough at double speed") { output.playing }
+        output.listen(0.05)
+        await eventually { !words.isEmpty }
+        #expect(source.texts.count == 1)
+        reader.stop()
+    }
     @Test func finishedSpeechIsMarkedWhileTheVoiceIsBusy() async {
         let source = FakeSource(), output = FakeOutput(); source.isSingleMinded = true; source.hasZonos = true; source.delay = .milliseconds(2)
         let june = NaturalVoice(engine: .zonos, name: "June", key: "June", language: "en", character: "Test")

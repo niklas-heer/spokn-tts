@@ -186,6 +186,10 @@ import Testing
         try write(codec, codec.packed - 256)
         let damage = try #require(throws: ZonosFiles.Damage.self) { try ZonosFiles.checkSizes(in: folder) }
         #expect(damage.file.lastPathComponent == codec.target)
+        // A folder with that name is not ours to delete.
+        try FileManager.default.removeItem(at: damage.file)
+        try FileManager.default.createDirectory(at: damage.file, withIntermediateDirectories: true)
+        #expect(throws: CocoaError.self) { try ZonosFiles.checkSizes(in: folder) }
     }
     @Test func aBrokenNoteAboutADownloadCountsAsNothing() throws {
         let folder = try folder(), file = folder.appendingPathComponent("a.download")

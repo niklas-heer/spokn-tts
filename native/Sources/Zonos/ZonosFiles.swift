@@ -50,7 +50,9 @@ public enum ZonosFiles {
     static func checkSizes(in folder: URL) throws {
         for source in sources {
             let file = folder.appendingPathComponent(source.target)
-            guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == source.packed else { throw Damage(file: file) }
+            // Damage gets thrown away, and that must never be a whole folder.
+            guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: file.path]) }
+            if size != source.packed { throw Damage(file: file) }
         }
     }
 

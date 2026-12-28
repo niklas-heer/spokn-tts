@@ -192,8 +192,8 @@ final class NeuralReader {
             let preparation = Task { try await source.prepare(voice, timing: false, progress: nil) }
             defer { preparation.cancel() }
             var isPrepared = false
-            if output.appended > 0 {
-                // Finished speech plays already. The marks follow it, even if the voice is still busy.
+            if output.appended > 0 || generation != nil {
+                // Finished speech plays already, or the sentence is just being made. Both go on while the voice is busy.
                 Task {
                     do { try await preparation.value; isPrepared = true }
                     catch { if session == identity, !(error is CancellationError) { failure = error } }
