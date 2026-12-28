@@ -19,7 +19,7 @@ nonisolated final class SpeechEngines: SpeechSource {
         case .zonos: ZonosEngine.isInstalled
         }
     }
-    func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
+    func prepare(_ voice: NaturalVoice, timing: Bool, progress: (@Sendable (SpeechPreparation) -> Void)?) async throws {
         let reporter = PreparationReporter(progress)
         switch voice.engine {
         case .pocket: try await turns.take("pocket.\(voice.language)") { [pocket] in try await pocket.prepare(voice, reporter: reporter) }
@@ -79,18 +79,24 @@ actor Turns {
 nonisolated final class PreparationReporter: @unchecked Sendable {
     private let lock = NSLock()
     private var previous: SpeechPreparation?
-    private let callback: @Sendable (SpeechPreparation) -> Void
-    init(_ callback: @escaping @Sendable (SpeechPreparation) -> Void) { self.callback = callback }
+    private let callback: (@Sendable (SpeechPreparation) -> Void)?
+    init(_ callback: (@Sendable (SpeechPreparation) -> Void)?) { self.callback = callback }
+    /// Comes before every download. Nothing that big happens unless somebody can see it.
+    func beginDownload(_ stage: SpeechPreparation.Stage) throws {
+        guard callback != nil else { throw FilesMissing() }
+        report(stage)
+    }
     func report(_ stage: SpeechPreparation.Stage, _ fraction: Double? = nil) {
         let message = SpeechPreparation(stage: stage, fraction: fraction.map { ($0 * 100).rounded(.down) / 100 })
         let changed = lock.withLock {
             guard previous != message else { return false }
             previous = message; return true
         }
-        if changed { callback(message) }
+        if changed { callback?(message) }
     }
 }
 
+private nonisolated struct FilesMissing: LocalizedError { var errorDescription: String? { "Files of this voice are missing. Retry downloads them again." } }
 private nonisolated struct NotLoaded: LocalizedError { var errorDescription: String? { "The voice isn't loaded yet." } }
 
 /// Kyutai's Pocket TTS. Speaks while it thinks, one 80 ms frame at a time.
@@ -110,7 +116,7 @@ actor PocketEngine {
             // Evict before loading to keep peak residency bounded as well.
             if recent.count >= 2 { managers.removeValue(forKey: recent.removeFirst()) }
             if !Self.isInstalled(voice) {
-                reporter.report(.voice)
+                try reporter.beginDownload(.voice)
                 _ = try await PocketTtsResourceDownloader.ensureModels(language: voice.pack, directory: SpeechEngines.directory, precision: .int8) {
                     reporter.report(.voice, $0.fractionCompleted)
                 }
@@ -157,7 +163,7 @@ actor SupertonicEngine {
         guard let preset = Supertonic3Voice(name: voice.key) else { throw NotLoaded() }
         if manager != nil, styles[voice.key] != nil { return }
         if !Self.isInstalled(voice) {
-            reporter.report(.voice)
+            try reporter.beginDownload(.voice)
             try await Supertonic3ResourceDownloader.ensureModels(directory: SpeechEngines.directory, veVariant: Self.variant) {
                 reporter.report(.voice, $0.fractionCompleted)
             }
@@ -212,7 +218,7 @@ actor ZonosEngine {
 
     func prepare(_ voice: NaturalVoice, reporter: PreparationReporter) async throws {
         if !Self.isInstalled {
-            reporter.report(.voice)
+            try reporter.beginDownload(.voice)
             try await ZonosFiles.install(in: Self.folder) { reporter.report(.voice, $0) }
         }
         if model == nil { reporter.report(.loading); _ = try load() }
@@ -237,10 +243,11 @@ actor ZonosEngine {
     }
     /// A timer that has just ended must not take away the model from somebody who came at the same moment.
     private func forget(unlessUsedAfter use: Int) { if use == uses { model = nil } }
+    private func giveMemoryBack() { model = nil }
     /// On a small Mac others may need the memory sooner.
     private func watchMemory() {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
-        source.setEventHandler { [weak self] in self?.assumeIsolated { $0.model = nil } }
+        source.setEventHandler { @Sendable [weak self] in Task { await self?.giveMemoryBack() } }
         source.activate()
         pressure = source
     }
@@ -394,7 +401,7 @@ actor WordTimer {
     func prepare(reporter: PreparationReporter) async throws {
         guard recognizer == nil else { return }
         let ready = Self.isInstalled
-        reporter.report(ready ? .loading : .timing)
+        if ready { reporter.report(.loading) } else { try reporter.beginDownload(.timing) }
         // On the Neural Engine it's faster and leaves the GPU to Pocket. macOS compiles it once, for
         // about 15 seconds. That happens after the download, and a voice never waits for it.
         let models = try await AsrModels.downloadAndLoad(to: Self.folder, version: .v3, encoderPrecision: .int8, encoderComputeUnits: .cpuAndNeuralEngine) {

@@ -35,10 +35,11 @@ import AppKit
     struct Problem: Equatable { let summary: String; let detail: String }
     private(set) var playbackError: Problem?
     /// A voice on its way. The current voice keeps reading until it's here.
-    struct Download { let id = UUID(); let voice: NaturalVoice; var preparation: SpeechPreparation; var isWanted = true; var title: String { preparation.title(for: voice) }; var fraction: Double? { preparation.fraction } }
+    /// A repair brings back files of a voice. It chooses nothing.
+    struct Download { let id = UUID(); let voice: NaturalVoice; var preparation: SpeechPreparation; var isWanted = true; var isRepair: Bool; var title: String { preparation.title(for: voice) }; var fraction: Double? { preparation.fraction } }
     private(set) var download: Download?
     private var downloadTask: Task<Void, Never>?
-    private var failedDownload: NaturalVoice?
+    private var failedDownload: (voice: NaturalVoice, isRepair: Bool)?
     private var previewedVoiceID: String?
     private var resumesAfterChoice = false
     var onChange: (() -> Void)?
@@ -153,12 +154,16 @@ import AppKit
     }
 
     // MARK: Downloads
-    private func fetch(_ voice: NaturalVoice) {
-        if download?.voice.identifier == voice.identifier { download?.isWanted = true; return }
+    private func fetch(_ voice: NaturalVoice, isRepair: Bool = false) {
+        if download?.voice.identifier == voice.identifier {
+            download?.isWanted = true
+            if !isRepair { download?.isRepair = false }
+            return
+        }
         // A sample interrupted the reading. It goes on with the voice that is here.
         if resumesAfterChoice { start(at: cursor.restartOffset) }
         downloadTask?.cancel(); playbackError = nil; failedDownload = nil
-        let next = Download(voice: voice, preparation: SpeechPreparation(stage: .voice)), id = next.id
+        let next = Download(voice: voice, preparation: SpeechPreparation(stage: .voice), isRepair: isRepair), id = next.id
         download = next
         let language = voice.language
         unproven.insert(voice.identifier)
@@ -173,14 +178,13 @@ import AppKit
                 try await neural.fetch(voice, progress: report)
                 guard !Task.isCancelled, let self, let download = self.download, download.id == id else { return }
                 self.download = nil; self.unproven.remove(voice.identifier)
-                if download.isWanted { self.findVoices(); self.use(voice.identifier, language: language) } else { self.refreshVoices() }
+                if download.isWanted, !download.isRepair { self.findVoices(); self.use(voice.identifier, language: language) } else { self.refreshVoices() }
             } catch {
-                guard !Task.isCancelled, let self, self.download?.id == id else { return }
-                let isWanted = self.download?.isWanted == true
+                guard !Task.isCancelled, let self, let download = self.download, download.id == id else { return }
                 self.download = nil
                 // Nobody waits for this voice anymore.
-                guard isWanted, language == self.document.language else { self.onChange?(); return }
-                self.failedDownload = voice
+                guard download.isWanted, language == self.document.language else { self.onChange?(); return }
+                self.failedDownload = (voice, download.isRepair)
                 self.playbackError = Problem(summary: "\(voice.name) couldn’t be downloaded.", detail: error.localizedDescription)
                 self.onChange?()
             }
@@ -190,7 +194,7 @@ import AppKit
     func cancelDownload() { downloadTask?.cancel(); downloadTask = nil; download = nil; onChange?() }
     func retry() {
         playbackError = nil
-        if let voice = failedDownload { fetch(voice) } else { start(at: cursor.restartOffset) }
+        if let failed = failedDownload { fetch(failed.voice, isRepair: failed.isRepair) } else { start(at: cursor.restartOffset) }
     }
 
     private(set) var selectedVoice: AVSpeechSynthesisVoice?
@@ -234,10 +238,10 @@ import AppKit
         neural.onDeviceLost = { [weak self] in self?.pauseForSystem() }
         neural.onError = { [weak self] error in
             guard let self else { return }
-            let voice = self.naturalVoice
-            self.failPlayback("\(self.activeVoiceName) stopped.", detail: error.localizedDescription)
+            let voice = self.isPreviewing ? self.naturalVoices.first { $0.identifier == self.previewedVoiceID } : self.naturalVoice
+            self.failPlayback("\(voice?.name ?? self.activeVoiceName) stopped.", detail: error.localizedDescription)
             // Its files were damaged and are gone. Retry shows the download, and Automatic has another voice until then.
-            if let voice, !self.neural.isInstalled(voice) { self.findVoices(); self.failedDownload = voice; self.onChange?() }
+            if let voice, !self.neural.isInstalled(voice) { self.findVoices(); self.failedDownload = (voice, true); self.onChange?() }
         }
     }
     func load(_ document: ReadingDocument, position: Int = 0) {
@@ -289,7 +293,8 @@ import AppKit
         guard canSpeak else {
             playbackError = Problem(summary: "No voice for this language yet.", detail: "Open Voices to download one."); onChange?(); return
         }
-        invalidateUtterance()
+        // The reader itself knows which running speech is still useful after a jump.
+        invalidateUtterance(stopsReader: naturalVoice == nil)
         isPreviewing = false; resumesAfterChoice = false
         let position = document.wordStart(near: min(offset, max(0, document.utf16Count - 1)))
         if let voice = naturalVoice {
@@ -373,12 +378,12 @@ import AppKit
         state = .paused
         playbackError = Problem(summary: summary, detail: detail); onChange?()
     }
-    private func invalidateUtterance() {
+    private func invalidateUtterance(stopsReader: Bool = true) {
         // Invalidate BEFORE stopping: cancelled/queued callbacks must not mutate a newer reading.
         startupWatchdog?.cancel(); startupWatchdog = nil; isStarting = false
         utterance = nil; token = nil; cursor.invalidate()
         synthesizer.stopSpeaking(at: .immediate)
-        neural.stop()
+        if stopsReader { neural.stop() }
     }
     func stop() { invalidateUtterance(); resumesAfterChoice = false; isPreviewing = false; playbackError = nil; state = .idle; restartOnResume = false; _ = cursor.begin(length: document.utf16Count, offset: 0); cursor.invalidate(); onChange?() }
     func setRate(_ value: Float) {

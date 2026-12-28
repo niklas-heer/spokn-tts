@@ -8,7 +8,8 @@ nonisolated struct SpeechPiece: Sendable {
 
 /// A synthesized voice and the recognizer that times its words.
 nonisolated protocol SpeechSource: Sendable {
-    func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws
+    /// Without `progress` nobody would see a download, so files that are missing are an error.
+    func prepare(_ voice: NaturalVoice, timing: Bool, progress: (@Sendable (SpeechPreparation) -> Void)?) async throws
     /// Speech in small pieces, as fast as the voice makes it. Ending the iteration stops the work.
     func speak(_ text: SpokenText, voice: NaturalVoice) async throws -> AsyncThrowingStream<SpeechPiece, Error>
     func words(in samples: [Float], sampleRate: Double) async throws -> [WordAlignment.Heard]
@@ -88,7 +89,7 @@ final class NeuralReader {
         guard warmup == nil, source.isInstalled(voice) else { return }
         let source = source
         warmup = Task { [weak self] in
-            if (try? await source.prepare(voice, timing: true) { _ in }) != nil, !voice.timesItself { self?.isTiming = true }
+            if (try? await source.prepare(voice, timing: true, progress: nil)) != nil, !voice.timesItself { self?.isTiming = true }
             // A real reading warms the models up just as well, and must not wait for this. A voice on the GPU is ready
             // after its first sound.
             try? await Self.rehearse(voice, with: source, briefly: voice.timesItself) { self?.loop == nil }
@@ -188,7 +189,7 @@ final class NeuralReader {
         guard session == identity, let voice, let document else { return }
         do {
             // The voice alone is enough to start. The word timer loads while it speaks.
-            let preparation = Task { try await source.prepare(voice, timing: false) { _ in } }
+            let preparation = Task { try await source.prepare(voice, timing: false, progress: nil) }
             defer { preparation.cancel() }
             var isPrepared = false
             if output.appended > 0 {
@@ -295,7 +296,7 @@ final class NeuralReader {
         guard !clip.timed.isInfinite, library.clip(at: clip.range.location) === clip else { return }
         let samples = clip.samples, rate = clip.sampleRate
         guard !samples.isEmpty, let voice else { return }
-        if (try? await source.prepare(voice, timing: true) { _ in }) != nil { isTiming = true }
+        if (try? await source.prepare(voice, timing: true, progress: nil)) != nil { isTiming = true }
         guard let heard = try? await source.words(in: samples, sampleRate: rate) else { return }
         // A final pass may have finished first.
         guard !clip.timed.isInfinite else { return }

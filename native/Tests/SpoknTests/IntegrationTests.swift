@@ -167,16 +167,72 @@ import AppKit
         let source = FakeSource(), speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
         speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
         #expect(speech.naturalVoice?.key == "F3")
-        // The engine finds a broken file and throws it away.
-        source.mute = "F3"; source.missing = ["F3"]; source.failsDownloads = true
+        source.damaged = "F3"; source.failsDownloads = true
         speech.start()
         await eventually { speech.playbackError != nil }
         #expect(speech.state == .paused); #expect(speech.naturalVoice?.key != "F3", "Another voice is here")
-        source.mute = nil; source.failsDownloads = false
+        speech.retry()
+        await eventually { speech.playbackError != nil && speech.download == nil }
+        source.failsDownloads = false
         speech.retry()
         #expect(speech.download?.voice.key == "F3")
         await eventually { speech.naturalVoice?.key == "F3" }
-        #expect(speech.playbackError == nil)
+        #expect(speech.playbackError == nil); #expect(speech.preferredVoiceID == nil, "Automatic stays automatic")
+        speech.stop()
+    }
+    @Test func aDamagedSampleIsRepairedWithoutChoosingIt() async throws {
+        let suite = "SpoknDamage.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        speech.selectVoice("pocket.en.alba")
+        source.damaged = "F3"
+        speech.previewVoice("supertonic.en.F3")
+        await eventually { speech.playbackError != nil }
+        let name = try #require(NaturalVoice.voices(for: "en").first { $0.key == "F3" }).name
+        #expect(speech.playbackError?.summary == "\(name) stopped."); #expect(speech.naturalVoice?.key == "alba")
+        speech.retry()
+        #expect(speech.download?.voice.key == "F3")
+        await eventually { speech.download == nil }
+        #expect(speech.voiceOptions.first { $0.identifier == "supertonic.en.F3" }?.isReady == true)
+        #expect(speech.preferredVoiceID == "pocket.en.alba"); #expect(speech.naturalVoice?.key == "alba")
+        // Choosing the voice while its files are on their way is a choice.
+        source.damaged = "F3"
+        speech.previewVoice("supertonic.en.F3")
+        await eventually { speech.playbackError != nil }
+        source.holdsDownloads = true
+        speech.retry(); speech.selectVoice("supertonic.en.F3")
+        source.holdsDownloads = false
+        await eventually { speech.naturalVoice?.key == "F3" }
+        #expect(speech.preferredVoiceID == "supertonic.en.F3")
+        speech.stop()
+    }
+    @Test func playingNeverStartsADownload() async throws {
+        let suite = "SpoknDamage.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: FakeOutput()))
+        speech.load(ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text)))
+        // The files went away after Spokn looked for them.
+        source.missing = ["F3"]
+        speech.start()
+        await eventually { speech.playbackError != nil }
+        #expect(source.missing == ["F3"]); #expect(speech.state == .paused)
+        speech.stop()
+    }
+    @Test func aJumpKeepsTheSpeechThatIsStillUseful() async throws {
+        let suite = "SpoknJump.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = FakeSource(), output = FakeOutput(), speech = SpeechController(preferences: defaults, neural: NeuralReader(source: source, output: output))
+        let document = ReadingDocument(attributedText: NSAttributedString(string: NeuralReaderTests.text))
+        source.delay = .milliseconds(3)
+        speech.load(document); speech.start()
+        await eventually { source.texts.count == 2 }
+        // The second sentence is being made. Somebody goes back into the first one.
+        speech.seek(to: document.words[2].location)
+        await eventually { output.appended > 0 }
+        source.delay = .zero
+        await eventually { output.listen(0.5); return speech.state == .finished }
+        #expect(source.cancellations == 0); #expect(source.texts.filter { $0.contains("second") }.count == 1)
         speech.stop()
     }
     @Test func aVoiceThatArrivesNeverBreaksASystemPause() async throws {

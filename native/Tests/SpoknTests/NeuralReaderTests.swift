@@ -21,6 +21,8 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     var lag: TimeInterval = 0
     /// This voice arrives but can't speak.
     var mute: String?
+    /// The engine finds a broken file of this voice and throws it away.
+    var damaged: String?
     var texts: [String] { lock.withLock { spokenTexts } }
     var cancellations: Int { lock.withLock { cancelled } }
     /// Voices by key that still have to be downloaded.
@@ -31,10 +33,12 @@ nonisolated final class FakeSource: SpeechSource, @unchecked Sendable {
     /// Like a voice with a thread of its own: it answers nobody while it speaks.
     var isSingleMinded = false
     private var speaking = 0
-    func prepare(_ voice: NaturalVoice, timing: Bool, progress: @escaping @Sendable (SpeechPreparation) -> Void) async throws {
+    func prepare(_ voice: NaturalVoice, timing: Bool, progress: (@Sendable (SpeechPreparation) -> Void)?) async throws {
         while isSingleMinded, lock.withLock({ speaking > 0 }) { try await Task.sleep(for: .milliseconds(2)) }
         while timing, holdsTiming { try await Task.sleep(for: .milliseconds(2)) }
+        if damaged == voice.key { damaged = nil; missing.insert(voice.key); throw MacIntegration.CaptureError(message: "damaged") }
         guard missing.contains(voice.key) else { return }
+        guard let progress else { throw MacIntegration.CaptureError(message: "missing") }
         progress(SpeechPreparation(stage: .voice, fraction: 0.5))
         while holdsDownloads { try await Task.sleep(for: .milliseconds(2)) }
         if failsDownloads { throw MacIntegration.CaptureError(message: "offline") }
